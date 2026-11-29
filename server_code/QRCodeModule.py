@@ -1,3 +1,4 @@
+import anvil.secrets
 import io
 from urllib.parse import quote
 import qrcode
