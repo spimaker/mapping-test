@@ -1,0 +1,23 @@
+<anvil-form layout="Mapping_Test.Layouts.NavLayout">
+  <anvil-block slot="title">
+    <anvil-component type="Label" name="title_label" prop:role="h1" prop:text="Encryption Test"></anvil-component>
+  </anvil-block>
+  <anvil-block slot="content">
+    <anvil-component type="ColumnPanel" name="about_card" prop:role="card">
+      <anvil-component type="RichText" name="about_rich_text" prop:format="markdown" prop:content="### Encryption Test" prop:height="502.428466796875" container:grid_position="FGHFVC,RFEJZR"></anvil-component>
+      <anvil-component type="Label" name="label_4" prop:text="user" container:grid_position="JGNAKS,GONHJX"></anvil-component>
+      <anvil-component type="TextBox" name="user" container:grid_position="JGNAKS,FKUIBZ"></anvil-component>
+      <anvil-component type="Button" name="button_2" prop:text="button_2" prop:visible="false" container:grid_position="JGNAKS,QEBTOA"></anvil-component>
+      <anvil-component type="Label" name="label_1" prop:text="Unencrypted value" container:grid_position="PIJMPE,HJFYZV"></anvil-component>
+      <anvil-component type="TextBox" name="unencrypted_value" container:grid_position="PIJMPE,XMHLOJ"></anvil-component>
+      <anvil-component type="Button" name="encrypt_button" prop:text="Encrypt the value
+" on:click="self.encrypt_button_click" container:grid_position="PIJMPE,VYVZPF"></anvil-component>
+      <anvil-component type="Label" name="label_2" prop:text="Encrypted value" container:grid_position="UNHZUE,WNYMAJ"></anvil-component>
+      <anvil-component type="TextBox" name="encrypted_value" container:grid_position="UNHZUE,MHBFPT"></anvil-component>
+      <anvil-component type="Button" name="decrypt_button" prop:text="Decrypt the value" on:click="self.decrypt_button_click" container:grid_position="UNHZUE,MZSREA"></anvil-component>
+      <anvil-component type="Label" name="label_3" prop:text="Decrypted value" container:grid_position="VMAEIH,OJIVWJ"></anvil-component>
+      <anvil-component type="TextBox" name="decrypted_value" container:grid_position="VMAEIH,XFOSGB"></anvil-component>
+      <anvil-component type="Button" name="button_1" prop:text="button_1" prop:visible="false" container:grid_position="VMAEIH,MNDKRG"></anvil-component>
+    </anvil-component>
+  </anvil-block>
+</anvil-form>

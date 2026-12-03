@@ -205,6 +205,11 @@ scheduled_tasks:
     at: {minute: 30}
     every: hour
     n: 1
+secrets:
+  encryption_key:
+    type: key
+    value:
+      JPSIUR2CUA72WEAJ: {? '' : 9eFTBO8IYzRPsphUom0/H5v3HhKkKyc49x39lU7L8cd5KiLjgKOUPfuIyBR+vc8H19P7ZIORIDmdq4JB4hqzpxMoJc5NyMEHnTcjT8hodaojDEsr52XMuSJnWsA5we381sCov8HoyS+eGuj3Z1MhzzZXjmlFGu935gZGRjzXmcIDCWSDCoOJr8g3LasP+g3TbjIL4X0BtsFJsA4lSXzQP0aroekelkU=}
 services:
 - client_config: {enable_split: true, enable_v2: true}
   server_config: {}
@@ -218,5 +223,5 @@ services:
 - client_config: {}
   server_config: {}
   source: /runtime/services/anvil/secrets.yml
-startup: {module: Layouts.NavLayout.About, type: form}
+startup: {module: TestsAndConversions.TestEncryption, type: form}
 startup_form: null
