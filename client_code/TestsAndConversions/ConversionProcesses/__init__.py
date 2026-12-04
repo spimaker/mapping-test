@@ -5,6 +5,7 @@ import anvil.tables as tables
 import anvil.tables.query as q
 from anvil.tables import app_tables
 from anvil import alert
+from anvil import Notification, alert
 
 class ConversionProcesses(ConversionProcessesTemplate):
     def __init__(self, **properties):
@@ -253,4 +254,8 @@ class ConversionProcesses(ConversionProcessesTemplate):
               large=False,
           )
 
-    
+    def change_mapitem_user_click(self, **event_args):
+        """Launches the background task (progress prints directly from server)"""
+        self.change_mapitem_user.enabled = False
+        self.task = anvil.server.call("start_update_mapitem_users")
+        Notification("Background update started. Check console/logs for progress.").show()
