@@ -46,6 +46,12 @@ def _find_user_by_email(email):
   target = (email or "").strip().lower()
   if not target:
     return None
+  try:
+    row = app_tables.users.get(email=target)
+    if row is not None:
+      return row
+  except Exception:
+    pass
   return next(
       (
           row
@@ -57,10 +63,16 @@ def _find_user_by_email(email):
 
 
 def _find_user_by_username(user_name):
-  """Case-insensitive lookup in app_tables.users by user_name."""
+  """Strict lowercase lookup in app_tables.users by user_name."""
   target = (user_name or "").strip().lower()
   if not target:
     return None
+  try:
+    row = app_tables.users.get(user_name=target)
+    if row is not None:
+      return row
+  except Exception:
+    pass
   return next(
       (
           row
@@ -72,8 +84,8 @@ def _find_user_by_username(user_name):
 
 
 def _find_user_profile_row(user_name):
-  """Case-insensitive lookup in User_profile by user column."""
-  clean_user = (user_name or "").strip()
+  """Strict lowercase lookup in User_profile by user column."""
+  clean_user = (user_name or "").strip().lower()
   if not clean_user:
     return None
 
@@ -88,13 +100,12 @@ def _find_user_profile_row(user_name):
   except Exception:
     pass
 
-  target_lower = clean_user.lower()
   try:
     return next(
         (
             r
             for r in profile_tbl.search()
-            if str(_safe_get(r, "user") or "").strip().lower() == target_lower
+            if str(_safe_get(r, "user") or "").strip().lower() == clean_user
         ),
         None,
     )
@@ -103,8 +114,8 @@ def _find_user_profile_row(user_name):
 
 
 def _sync_user_profile(user_name, qr_media=None):
-  """Creates or updates the User_profile row for user_name."""
-  clean_user = (user_name or "").strip()
+  """Creates or updates the User_profile row with strict lowercase user_name."""
+  clean_user = (user_name or "").strip().lower()
   if not clean_user:
     return None
 
@@ -119,8 +130,13 @@ def _sync_user_profile(user_name, qr_media=None):
       row_data["qr_code"] = qr_media
     return profile_tbl.add_row(**row_data)
 
+  updates = {}
+  if str(_safe_get(row, "user") or "") != clean_user:
+    updates["user"] = clean_user
   if qr_media is not None:
-    row.update(qr_code=qr_media)
+    updates["qr_code"] = qr_media
+  if updates:
+    row.update(**updates)
   return row
 
 
@@ -158,9 +174,9 @@ def _generate_and_send_otp(user, email, expiry_minutes=15):
 def register_user(
     email, user_name, first_name="", last_name="", mobile_phone=""
 ):
-  """Validates input, enforces case-insensitive uniqueness, creates user, and sends OTP."""
+  """Validates input, enforces strict lowercase uniqueness, creates user, and sends OTP."""
   clean_email = (email or "").strip().lower()
-  clean_user_name = (user_name or "").strip()
+  clean_user_name = (user_name or "").strip().lower()
 
   if not clean_email or not clean_user_name:
     return {
@@ -176,7 +192,7 @@ def register_user(
         ),
     }
 
-  # 1. Case-insensitive duplicate user_name check (SPI_Maker == spi_maker == SPi_maker)
+  # 1. Duplicate user_name check (strict lowercase)
   if _find_user_by_username(clean_user_name) is not None:
     return {
         "status": "error",
@@ -186,7 +202,7 @@ def register_user(
         ),
     }
 
-  # 2. Case-insensitive duplicate email check
+  # 2. Duplicate email check
   if _find_user_by_email(clean_email) is not None:
     return {
         "status": "error",
@@ -206,7 +222,7 @@ def register_user(
       signed_up=now_utc,
   )
 
-  # 4. Create initial User_profile row with user set to user_name
+  # 4. Create initial User_profile row with user set to lowercase user_name
   _sync_user_profile(clean_user_name)
 
   # 5. Generate and email OTP
@@ -341,11 +357,11 @@ def get_authenticated_user():
 
 @anvil.server.callable
 def get_authenticated_user_name():
-  """Returns the logged-in user's user_name from Users table, or None."""
+  """Returns the logged-in user's strict lowercase user_name from Users table, or None."""
   user_row = get_authenticated_user_row()
   if user_row is None:
     return None
-  user_name = (user_row["user_name"] or "").strip()
+  user_name = (user_row["user_name"] or "").strip().lower()
   return user_name or None
 
 
@@ -369,11 +385,12 @@ def clear_authenticated_user():
 
 
 def _find_row_by_user_name(table, user_name):
-  """Finds a row in MapItems_Test or Map_user_lookup matching user (text)."""
+  """Finds a row in MapItems_Test or Map_user_lookup matching strict lowercase user (text)."""
   if table is None or not user_name:
     return None
-  target = str(user_name).strip()
-  target_lower = target.lower()
+  target = str(user_name).strip().lower()
+  if not target:
+    return None
 
   for col in ("user", "user_name", "username"):
     try:
@@ -388,7 +405,7 @@ def _find_row_by_user_name(table, user_name):
           (
               r
               for r in table.search()
-              if str(_safe_get(r, col) or "").strip().lower() == target_lower
+              if str(_safe_get(r, col) or "").strip().lower() == target
           ),
           None,
       )
@@ -436,7 +453,7 @@ def get_logged_in_user_postal_location(use_test_table=True):
       _safe_get(user_row, "user_name")
       or _safe_get(user_row, "username")
       or ""
-  ).strip()
+  ).strip().lower()
   if not user_name:
     return None
 
@@ -500,3 +517,9 @@ def is_email_registered(email):
       return True
 
   return False
+
+
+@anvil.server.callable
+def is_user_logged_in():
+  """Checks custom session login (and falls back to anvil.users)."""
+  return get_authenticated_user_row() is not None

@@ -1,18 +1,17 @@
 import anvil.server
 import anvil.tables
 from anvil.tables import app_tables
-import anvil.users
 from datetime import datetime, timezone
 import secrets
+from . import MapUserModule
 
 
 def _get_user_key():
-  """Get the unique text identifier for the logged-in user."""
-  user = anvil.users.get_user()
-  if user is None:
+  """Get the strict lowercase user_name for the logged-in user via MapUserModule."""
+  user_name = MapUserModule.get_authenticated_user_name()
+  if not user_name:
     raise Exception("User must be logged in")
-  # Swap 'user_name' for 'user_uuid' if you switch to UUIDs later
-  return user["user_name"]
+  return user_name.strip().lower()
 
 
 def _new_record_id(now, used_ids):
