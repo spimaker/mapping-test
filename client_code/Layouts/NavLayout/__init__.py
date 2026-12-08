@@ -6,6 +6,7 @@ import anvil.tables as tables
 import anvil.tables.query as q
 from anvil.tables import app_tables
 from ...AuthVisibilityService import auth_visibility
+from ...NavGuard import open_layout
 
 _active_nav_layout = None
 _best_friends_expanded = False
@@ -129,18 +130,18 @@ class NavLayout(NavLayoutTemplate):
   @handle("logout_link", "click")
   def logout_link_click(self, **event_args):
     """This method is called when the link is clicked"""
-    open_form("Layouts.NavLayout.Logout")
+    open_layout("Layouts.NavLayout.Logout")
 
   @handle("profile", "click")
   def profile_click(self, **event_args):
     """This method is called when the link is clicked"""
     self.set_profile_expanded(not _profile_expanded)
-    open_form("Layouts.NavLayout.Profile")
+    open_layout("Layouts.NavLayout.Profile")
 
   @handle("have_done", "click")
   def have_done_click(self, **event_args):
     """This method is called when the link is clicked"""
-    open_form("Layouts.NavLayout.Profile.HaveDone")
+    open_layout("Layouts.NavLayout.Profile.HaveDone")
 
   @handle("best_friends", "click")
   def best_friends_click(self, **event_args):
@@ -206,4 +207,4 @@ class NavLayout(NavLayoutTemplate):
   @handle("qr_code", "click")
   def qr_code_click(self, **event_args):
     """This method is called when the link is clicked"""
-    open_form("Layouts.NavLayout.Profile.QRCode")
+    open_layout("Layouts.NavLayout.Profile.QRCode")
