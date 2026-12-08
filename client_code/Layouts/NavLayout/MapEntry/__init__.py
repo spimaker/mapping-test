@@ -1086,16 +1086,23 @@ class MapEntry(MapEntryTemplate):
         return
 
       selected_city = self.City_Value.selected_value
+      is_manual_city = selected_city == "MANUAL_ENTRY"
       final_city = (
-          self.Custom_City_TextBox.text
-          if selected_city == "MANUAL_ENTRY"
+          (self.Custom_City_TextBox.text or "").strip()
+          if is_manual_city
           else selected_city
       )
+
+      if is_manual_city and not final_city:
+        alert("Please enter a city name before saving.")
+        self.Custom_City_TextBox.focus()
+        return
 
       record_data = {
           "country_code": self.Country_Code_Value.selected_value,
           "state": self.State_Province_Region_Value.selected_value,
           "city": final_city,
+          "is_manual_city": is_manual_city,
           "postal_code": self.Postal_Code_Value.text,
           "address_1": self.Address1_Value.text,
           "address_2": self.Address2_Value.text,
@@ -1112,13 +1119,44 @@ class MapEntry(MapEntryTemplate):
           "formatted_address": self.Formatted_Address_Value.text,
       }
 
+      existing = anvil.server.call(
+          "check_existing_map_item",
+          use_test_table=self.use_test_table,
+      )
+
+      target_item_id = None
+      if existing:
+        table_label = "MapItems_Test" if self.use_test_table else "MapItems"
+        existing_addr = (
+            existing.get("formatted_address")
+            or existing.get("city")
+            or "Existing location"
+        )
+        choice = alert(
+            content=(
+                f"You already have a record in {table_label}:\n"
+                f"({existing_addr})\n\n"
+                "Do you want to replace your existing record with this entry, "
+                "or discard this entry?"
+            ),
+            title="Existing Record Found",
+            buttons=[
+                ("Replace Existing Record", "replace"),
+                ("Discard Entry", "discard"),
+            ],
+        )
+        if choice != "replace":
+          return
+        target_item_id = existing["id"]
+
       saved_id = anvil.server.call(
           "save_map_item",
-          None,
+          target_item_id,
           record_data,
           use_test_table=self.use_test_table,
       )
       if saved_id:
+        self.last_saved_record_id = saved_id
         table_label = "MapItems_Test" if self.use_test_table else "MapItems"
         alert(f"Record saved successfully to {table_label} (ID: {saved_id})!")
         self.refresh_map_display(active_record_id=saved_id, force=True)

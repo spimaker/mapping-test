@@ -614,6 +614,29 @@ def get_clustered_map_markers(
 
 
 @anvil.server.callable
+def check_existing_map_item(use_test_table=True):
+    auth_user = get_authenticated_user_row()
+    if auth_user is None:
+        return None
+
+    user_name = (auth_user['user_name'] or '').strip()
+    if not user_name:
+        return None
+
+    table = get_target_table(use_test_table)
+    matches = list(table.search(user=user_name))
+    if not matches:
+        return None
+
+    row = matches[0]
+    return {
+        'id': row['id'],
+        'formatted_address': row.get('formatted_address') or '',
+        'city': row.get('city') or '',
+    }
+
+
+@anvil.server.callable
 def save_map_item(item_id, item_data, use_test_table=True):
     auth_user = get_authenticated_user_row()
     if auth_user is None:
@@ -625,6 +648,7 @@ def save_map_item(item_id, item_data, use_test_table=True):
 
     table = get_target_table(use_test_table)
     item_data = dict(item_data or {})
+    is_manual_city = bool(item_data.pop('is_manual_city', False))
     item_data['user'] = user_name
 
     country = (item_data.get('country_code') or '').strip().upper()
@@ -633,6 +657,18 @@ def save_map_item(item_id, item_data, use_test_table=True):
     postal_code = (item_data.get('postal_code') or '').strip()
     address_1 = item_data.get('address_1')
     address_2 = item_data.get('address_2')
+
+    item_data['country_code'] = country
+    item_data['state'] = state
+    item_data['city'] = city
+    item_data['postal_code'] = postal_code
+
+    country_name, state_name = _resolve_names_via_pycountry(
+        country_code=country,
+        state=state,
+    )
+    item_data['country_name'] = country_name
+    item_data['state_name'] = state_name
 
     region = item_data.get('region') or get_region_from_country_code(country)
     item_data['region'] = region
@@ -658,6 +694,7 @@ def save_map_item(item_id, item_data, use_test_table=True):
         pass
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
+    item_data['created_time'] = now_utc
     if 'date_time' not in item_data or not item_data['date_time']:
         item_data['date_time'] = now_utc
 
@@ -665,7 +702,11 @@ def save_map_item(item_id, item_data, use_test_table=True):
     if item_id is not None and str(item_id).strip() != '':
         try:
             numeric_id = int(item_id)
-            existing_row = table.get(id=numeric_id)
+            candidate = table.get(id=numeric_id)
+            if candidate is not None:
+                if (candidate['user'] or '').strip() != user_name:
+                    raise anvil.server.PermissionDenied("You can only replace your own map record.")
+                existing_row = candidate
         except (ValueError, TypeError):
             existing_row = None
 
@@ -675,19 +716,42 @@ def save_map_item(item_id, item_data, use_test_table=True):
         existing_row.update(**item_data)
     else:
         generated_id = generate_coded_datetime_id(now_utc)
-        while table.get(id=generated_id) is not None:
+        while (
+            table.get(id=generated_id) is not None
+            or app_tables.manualcity.get(id=generated_id) is not None
+        ):
             generated_id += 1
         item_data['id'] = generated_id
         table.add_row(**item_data)
 
-    if lat is not None and lon is not None:
+    if is_manual_city and city:
+        manual_data = {
+            'id': generated_id,
+            'date_time': now_utc,
+            'country_code': country,
+            'state': state,
+            'city': city,
+            'latitude': float(lat) if lat is not None else None,
+            'longitude': float(lon) if lon is not None else None,
+        }
+        existing_manual = app_tables.manualcity.get(id=generated_id)
+        if existing_manual is not None:
+            existing_manual.update(**manual_data)
+        else:
+            app_tables.manualcity.add_row(**manual_data)
+    elif existing_row is not None:
+        existing_manual = app_tables.manualcity.get(id=generated_id)
+        if existing_manual is not None:
+            existing_manual.delete()
+
+    if lat is not None and lon is not None and existing_row is None:
         try:
             lat_f, lon_f = float(lat), float(lon)
-            update_summary_tier(app_tables.map_region_summary, {'region': region}, lat_f, lon_f, user_name, table, region=region)
-            update_summary_tier(app_tables.map_country_summary, {'country_code': country}, lat_f, lon_f, user_name, table, country_code=country)
-            update_summary_tier(app_tables.map_state_summary, {'country_code': country, 'state': state}, lat_f, lon_f, user_name, table, country_code=country, state=state)
-            update_summary_tier(app_tables.map_city_summary, {'country_code': country, 'state': state, 'city': city}, lat_f, lon_f, user_name, table, country_code=country, state=state, city=city)
-            update_summary_tier(app_tables.map_postal_summary, {'country_code': country, 'postal_code': postal_code}, lat_f, lon_f, user_name, table, country_code=country, postal_code=postal_code)
+            update_summary_tier(app_tables.map_region_summary, {'region': region}, lat_f, lon_f)
+            update_summary_tier(app_tables.map_country_summary, {'country_code': country}, lat_f, lon_f)
+            update_summary_tier(app_tables.map_state_summary, {'country_code': country, 'state': state}, lat_f, lon_f)
+            update_summary_tier(app_tables.map_city_summary, {'country_code': country, 'state': state, 'city': city}, lat_f, lon_f)
+            update_summary_tier(app_tables.map_postal_summary, {'country_code': country, 'postal_code': postal_code}, lat_f, lon_f)
         except Exception:
             pass
 
@@ -815,6 +879,10 @@ def get_states_for_country(country_code):
     return state_list
 
 
+def _escape_like(val):
+    return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @anvil.server.callable
 def get_cities_for_state(country_code, state_code):
     city_list = [
@@ -823,16 +891,37 @@ def get_cities_for_state(country_code, state_code):
     ]
     if not country_code or not state_code:
         return city_list
-    seen_cities = set()
+
+    cc_clean = str(country_code).strip().upper()
+    sc_clean = str(state_code).strip().upper()
+
+    merged_cities = {}
     try:
         cities = City.get_cities_of_state(country_code, state_code)
         if cities:
-            for c_name in sorted([c.name for c in cities]):
-                if c_name not in seen_cities:
-                    seen_cities.add(c_name)
-                    city_list.append((c_name, c_name))
+            for c in cities:
+                c_name = (getattr(c, "name", "") or "").strip()
+                if c_name:
+                    merged_cities.setdefault(c_name.casefold(), c_name)
     except Exception:
         pass
+
+    try:
+        manual_rows = app_tables.manualcity.search(
+            q.fetch_only("city", "country_code", "state"),
+            country_code=q.ilike(_escape_like(cc_clean)),
+            state=q.ilike(_escape_like(sc_clean)),
+        )
+        for row in manual_rows:
+            m_name = (row.get("city") or "").strip()
+            if m_name:
+                merged_cities.setdefault(m_name.casefold(), m_name)
+    except Exception:
+        pass
+
+    for c_name in sorted(merged_cities.values(), key=lambda x: x.casefold()):
+        city_list.append((c_name, c_name))
+
     city_list.append(("Enter City Manually", "MANUAL_ENTRY"))
     return city_list
 
@@ -935,6 +1024,14 @@ def _resolve_names_via_pycountry(
         if c_obj and getattr(c_obj, "name", None):
             resolved_country = c_obj.name
 
+    if not resolved_country and code_clean:
+        try:
+            c_csc = Country.get_country_by_code(code_clean)
+            if c_csc and getattr(c_csc, "name", None):
+                resolved_country = c_csc.name.strip()
+        except Exception:
+            pass
+
     if not resolved_state and state_clean:
         sub_code = (
             state_clean
@@ -944,6 +1041,15 @@ def _resolve_names_via_pycountry(
         sub_obj = pycountry.subdivisions.get(code=sub_code)
         if sub_obj and getattr(sub_obj, "name", None):
             resolved_state = sub_obj.name
+
+    if not resolved_state and state_clean and code_clean:
+        try:
+            for s in State.get_states_of_country(code_clean) or []:
+                if (getattr(s, "iso_code", "") or "").strip().upper() == state_clean:
+                    resolved_state = (getattr(s, "name", "") or "").strip()
+                    break
+        except Exception:
+            pass
 
     return (resolved_country or None), (resolved_state or None)
 
