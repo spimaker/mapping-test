@@ -465,6 +465,7 @@ class MapEntry(MapEntryTemplate):
   def clear_button_click(self, **event_args):
     self.User_Name_Value.text = ""
     self.Country_Code_Value.selected_value = None
+    self.State_Province_Region_Value.items = []
     self.State_Province_Region_Value.selected_value = None
     self.City_Value.selected_value = None
     self.City_Value.items = [("<Select City>", None)]
@@ -1082,7 +1083,13 @@ class MapEntry(MapEntryTemplate):
     try:
       logged_in_email = anvil.server.call("get_authenticated_user")
       if not logged_in_email:
-        alert("Please log in before saving a map item.")
+        go_to_login = alert(
+            "Please log in before saving a map item.",
+            title="Login Required",
+            buttons=[("Log In / Register", True), ("Cancel", False)],
+        )
+        if go_to_login:
+          anvil.open_form("Layouts.NavLayout.Login_register")
         return
 
       selected_city = self.City_Value.selected_value
@@ -1098,13 +1105,48 @@ class MapEntry(MapEntryTemplate):
         self.Custom_City_TextBox.focus()
         return
 
+      country_code = self.Country_Code_Value.selected_value
+      state_code = self.State_Province_Region_Value.selected_value
+      postal_code = self.Postal_Code_Value.text
+      address_1 = self.Address1_Value.text
+
+      if is_manual_city:
+        validation = anvil.server.call(
+            "validate_manual_city_entry",
+            country_code=country_code,
+            state=state_code,
+            city=final_city,
+            postal_code=postal_code,
+            address_1=address_1,
+        )
+        if not validation or not validation.get("valid"):
+          reason = (validation or {}).get("reason")
+          detail_line = f"\n\n({reason})" if reason else ""
+          val_choice = alert(
+              content=(
+                  "The combination of city, address, and postal code cannot be "
+                  "validated. Please modify your entry or discard it."
+                  f"{detail_line}"
+              ),
+              title="Location Validation Failed",
+              buttons=[
+                  ("Modify Entry", "modify"),
+                  ("Discard Entry", "discard"),
+              ],
+          )
+          if val_choice == "discard":
+            self.clear_button_click()
+          elif self.Custom_City_TextBox.visible:
+            self.Custom_City_TextBox.focus()
+          return
+
       record_data = {
-          "country_code": self.Country_Code_Value.selected_value,
-          "state": self.State_Province_Region_Value.selected_value,
+          "country_code": country_code,
+          "state": state_code,
           "city": final_city,
           "is_manual_city": is_manual_city,
-          "postal_code": self.Postal_Code_Value.text,
-          "address_1": self.Address1_Value.text,
+          "postal_code": postal_code,
+          "address_1": address_1,
           "address_2": self.Address2_Value.text,
           "latitude": (
               float(self.Latitude_Value.text)
@@ -1145,6 +1187,9 @@ class MapEntry(MapEntryTemplate):
                 ("Discard Entry", "discard"),
             ],
         )
+        if choice == "discard":
+          self.clear_button_click()
+          return
         if choice != "replace":
           return
         target_item_id = existing["id"]

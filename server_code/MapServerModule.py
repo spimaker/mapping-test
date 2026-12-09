@@ -2,6 +2,7 @@ import anvil.secrets
 import datetime
 import math
 import random
+import time
 import anvil.server
 import anvil.tables as tables
 from anvil.tables import app_tables, query as q
@@ -613,6 +614,164 @@ def get_clustered_map_markers(
         return []
 
 
+def _normalize_postal(val):
+    return "".join(ch for ch in str(val or "").upper() if ch.isalnum())
+
+
+@anvil.server.callable
+def validate_manual_city_entry(
+    country_code=None, state=None, city=None, postal_code=None, address_1=None
+):
+    """
+    Validates that a manually entered city, address, and postal code represent
+    a plausible matching location via Nominatim structured lookup and distance check.
+    Returns {'valid': bool, 'reason': str}.
+    """
+    city_clean = (city or "").strip()
+    cc_upper = (country_code or "").strip().upper()
+    cc_lower = cc_upper.lower()
+    st_upper = (state or "").strip().upper()
+    pc_clean = (postal_code or "").strip()
+    street_clean = (address_1 or "").strip()
+
+    if not city_clean:
+        return {"valid": False, "reason": "Manual city name is empty."}
+    if not cc_upper:
+        return {"valid": False, "reason": "Country is required."}
+
+    _, resolved_state_name = _resolve_names_via_pycountry(
+        country_code=cc_upper, state=st_upper
+    )
+    state_query_val = resolved_state_name or st_upper
+
+    # 1) Full structured lookup
+    full_query = {"city": city_clean, "country": cc_lower}
+    if street_clean:
+        full_query["street"] = street_clean
+    if state_query_val:
+        full_query["state"] = state_query_val
+    if pc_clean:
+        full_query["postalcode"] = pc_clean
+
+    try:
+        full_loc = geolocator.geocode(full_query, addressdetails=True, timeout=10)
+    except Exception as e:
+        return {"valid": False, "reason": f"Location lookup error: {e}"}
+
+    if full_loc and isinstance(full_loc.raw, dict):
+        addr = full_loc.raw.get("address", {})
+        osm_cc = str(addr.get("country_code") or "").strip().upper()
+        osm_pc = _normalize_postal(addr.get("postcode"))
+        entered_pc = _normalize_postal(pc_clean)
+        osm_places = {
+            str(addr.get(k) or "").strip().casefold()
+            for k in (
+                "city",
+                "town",
+                "village",
+                "hamlet",
+                "municipality",
+                "suburb",
+                "city_district",
+            )
+            if addr.get(k)
+        }
+
+        cc_matches = (not osm_cc) or (osm_cc == cc_upper)
+        city_matches = city_clean.casefold() in osm_places
+        pc_matches = (
+            (not entered_pc)
+            or (not osm_pc)
+            or osm_pc.startswith(entered_pc)
+            or entered_pc.startswith(osm_pc)
+        )
+        road_matches = (not street_clean) or bool(addr.get("road"))
+
+        if cc_matches and city_matches and pc_matches and road_matches:
+            return {"valid": True, "reason": "Full structured match confirmed."}
+
+    # 2) City-only lookup in country/state
+    time.sleep(1.1)
+    city_query = {"city": city_clean, "country": cc_lower}
+    if state_query_val:
+        city_query["state"] = state_query_val
+    try:
+        city_loc = geolocator.geocode(city_query, addressdetails=True, timeout=10)
+    except Exception:
+        city_loc = None
+
+    if city_loc is None:
+        return {
+            "valid": False,
+            "reason": (
+                f"City '{city_clean}' could not be found in "
+                f"{state_query_val or cc_upper}."
+            ),
+        }
+
+    # If no address or postal code was provided, city match in state/country suffices
+    if not pc_clean and not street_clean:
+        return {"valid": True, "reason": "City verified in selected state/country."}
+
+    # 3) Anchor lookup (address + postal code without city)
+    time.sleep(1.1)
+    anchor_query = {"country": cc_lower}
+    if street_clean:
+        anchor_query["street"] = street_clean
+    if state_query_val:
+        anchor_query["state"] = state_query_val
+    if pc_clean:
+        anchor_query["postalcode"] = pc_clean
+
+    try:
+        anchor_loc = geolocator.geocode(anchor_query, addressdetails=True, timeout=10)
+    except Exception:
+        anchor_loc = None
+
+    if anchor_loc is None:
+        return {
+            "valid": False,
+            "reason": "The entered address and postal code could not be matched.",
+        }
+
+    anchor_addr = (
+        anchor_loc.raw.get("address", {})
+        if isinstance(anchor_loc.raw, dict)
+        else {}
+    )
+    anchor_pc = _normalize_postal(anchor_addr.get("postcode"))
+    entered_pc = _normalize_postal(pc_clean)
+    if (
+        entered_pc
+        and anchor_pc
+        and not (anchor_pc.startswith(entered_pc) or entered_pc.startswith(anchor_pc))
+    ):
+        return {
+            "valid": False,
+            "reason": f"Postal code '{pc_clean}' did not match the geocoded address.",
+        }
+
+    dist_km = calculate_haversine_distance_km(
+        anchor_loc.latitude,
+        anchor_loc.longitude,
+        city_loc.latitude,
+        city_loc.longitude,
+    )
+    if dist_km > 50.0:
+        return {
+            "valid": False,
+            "reason": (
+                f"'{city_clean}' is {dist_km:.1f} km from the entered "
+                "address/postal code."
+            ),
+        }
+
+    return {
+        "valid": True,
+        "reason": f"City verified within {dist_km:.1f} km of address/postal anchor.",
+    }
+
+
 @anvil.server.callable
 def check_existing_map_item(use_test_table=True):
     auth_user = get_authenticated_user_row()
@@ -727,6 +886,7 @@ def save_map_item(item_id, item_data, use_test_table=True):
     if is_manual_city and city:
         manual_data = {
             'id': generated_id,
+            'user': user_name,
             'date_time': now_utc,
             'country_code': country,
             'state': state,
