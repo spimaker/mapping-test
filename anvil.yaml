@@ -968,10 +968,18 @@ scheduled_tasks:
     every: hour
     n: 1
 secrets:
+  data_encryption_key:
+    type: key
+    value:
+      JPSIUR2CUA72WEAJ: {? '' : 5zN1Ij+NQxasxqCaqCPxH6EHgly6HCecSGpVhJ/zybVKGhG8e9SD59mjQBendB2XT5ea8adHoGAGxiHfYS6dmmRywKiX7uwzwq0Vlr/O2NkSctRcDQo44cNbxeXnM0yAP/CIclg2wCOk6gh3J3QduIA3VFn+pISaIy3+qgBzZFyRdu6zaFvSOC/m7A3YNtW12a1j8UQ4UCA3P8cxJ7uP0vIqu1ZiYn20CLXZ2w==}
   encryption_key:
     type: key
     value:
       JPSIUR2CUA72WEAJ: {? '' : 9eFTBO8IYzRPsphUom0/H5v3HhKkKyc49x39lU7L8cd5KiLjgKOUPfuIyBR+vc8H19P7ZIORIDmdq4JB4hqzpxMoJc5NyMEHnTcjT8hodaojDEsr52XMuSJnWsA5we381sCov8HoyS+eGuj3Z1MhzzZXjmlFGu935gZGRjzXmcIDCWSDCoOJr8g3LasP+g3TbjIL4X0BtsFJsA4lSXzQP0aroekelkU=}
+  user_hash_pepper:
+    type: secret
+    value:
+      JPSIUR2CUA72WEAJ: {? '' : YXCM1VlJkzLzgDgkKH7+o1kJwvF9aGD+s2ldEqzzKqgqZGS0VRiC8kxwJ30UxF86MIbN1BamZzdVq9OQNqnNYxC3LMh3MHHP75PmNokqWyXUAU6h8FVi8V4g59JeNKxp3B6TXZXu8Lzk29up3PpU/uASwz0vuoyy3NME4VMGDhwqq6fKJtt1/PLdjEND4ONKpxSNx2855qmtZrOhyXmiQohbxYiYoYTiB3Hs3U6opfaM0rWsnze9cRiCljQ=}
 services:
 - client_config: {enable_split: true, enable_v2: true}
   server_config: {}
