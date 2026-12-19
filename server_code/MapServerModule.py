@@ -11,6 +11,7 @@ from pycountry_convert import country_alpha2_to_continent_code
 from country_state_city import Country, State, City
 from geopy.geocoders import Nominatim
 from .MapUserModule import get_authenticated_user_row
+from . import crypto_service
 
 try:
     from .ScorecardModule import rebuild_scorecard_rollups
@@ -31,10 +32,52 @@ DEFAULT_ZOOM_BOUNDS = {
     'east': -114.0,
 }
 
+# Set to True to resolve 'uh_...' hashes back to registered user_name strings
+# in the map's "Cluster Users" popup while keeping DB tables disguised.
+# Set to False to display raw stored values/hashes instead.
+DISPLAY_USERNAMES_IN_CLUSTER_POPUP = True
+
 
 def get_target_table(use_test_table):
     """Helper to return the correct Data Table based on the flag."""
     return app_tables.mapitems_test if use_test_table else app_tables.mapitems
+
+
+def _get_target_table_name(use_test_table):
+    return "mapitems_test" if use_test_table else "mapitems"
+
+
+def _get_target_user_column(use_test_table):
+    return "user" if use_test_table else "user_name"
+
+
+def _resolve_display_users(raw_user_values):
+    """Resolves hashed user IDs in cluster results back to Users.user_name when enabled."""
+    cleaned = [u for u in (raw_user_values or []) if u]
+    if not cleaned or not DISPLAY_USERNAMES_IN_CLUSTER_POPUP:
+        return sorted(list(set(cleaned)))
+
+    has_hashes = any(crypto_service.is_hashed_user_id(u) for u in cleaned)
+    if not has_hashes:
+        return sorted(list(set(cleaned)))
+
+    hash_to_name = {}
+    try:
+        for u_row in app_tables.users.search(q.fetch_only('user_name')):
+            uname = (u_row.get('user_name') or '').strip()
+            if uname:
+                hash_to_name[crypto_service.hash_user_id(uname)] = uname
+    except Exception:
+        pass
+
+    resolved = set()
+    for val in cleaned:
+        if crypto_service.is_hashed_user_id(val):
+            resolved.add(hash_to_name.get(val, val))
+        else:
+            resolved.add(val)
+
+    return sorted(list(resolved))
 
 
 def generate_coded_datetime_id(dt=None):
@@ -190,7 +233,6 @@ def _bbox_overlaps_point_radius(row, center_lat, center_lon, radius_km):
         return False
     plat_f, plon_f = float(plat), float(plon)
 
-    # Expand search window by ~0.5 deg (~55 km) for bbox overlap check
     lat_pad = max(0.5, (radius_km / 111.0) + 0.25)
     cos_lat = max(0.1, math.cos(math.radians(center_lat)))
     lon_pad = max(0.5, (radius_km / (111.0 * cos_lat)) + 0.25)
@@ -211,7 +253,7 @@ def _bbox_overlaps_point_radius(row, center_lat, center_lon, radius_km):
 
 
 def _users_for_postal_pairs(postal_pairs):
-    """Fetches distinct usernames from map_user_lookup for matching (country_code, postal_code) pairs."""
+    """Fetches distinct user values from map_user_lookup for matching (country_code, postal_code) pairs."""
     users = set()
     lookup_table = app_tables.map_user_lookup
     for cc, pc in postal_pairs:
@@ -596,7 +638,7 @@ def get_clustered_map_markers(
                     matching_pairs.add(((prow.get('country_code') or '').strip().upper(), pcode))
 
             user_set = _users_for_postal_pairs(matching_pairs)
-            user_list = sorted(list(user_set))
+            user_list = _resolve_display_users(user_set)
             count = len(user_list)
             markers.append({
                 'lat': c_lat,
@@ -644,7 +686,6 @@ def validate_manual_city_entry(
     )
     state_query_val = resolved_state_name or st_upper
 
-    # 1) Full structured lookup
     full_query = {"city": city_clean, "country": cc_lower}
     if street_clean:
         full_query["street"] = street_clean
@@ -690,7 +731,6 @@ def validate_manual_city_entry(
         if cc_matches and city_matches and pc_matches and road_matches:
             return {"valid": True, "reason": "Full structured match confirmed."}
 
-    # 2) City-only lookup in country/state
     time.sleep(1.1)
     city_query = {"city": city_clean, "country": cc_lower}
     if state_query_val:
@@ -709,11 +749,9 @@ def validate_manual_city_entry(
             ),
         }
 
-    # If no address or postal code was provided, city match in state/country suffices
     if not pc_clean and not street_clean:
         return {"valid": True, "reason": "City verified in selected state/country."}
 
-    # 3) Anchor lookup (address + postal code without city)
     time.sleep(1.1)
     anchor_query = {"country": cc_lower}
     if street_clean:
@@ -778,20 +816,30 @@ def check_existing_map_item(use_test_table=True):
     if auth_user is None:
         return None
 
-    user_name = (auth_user['user_name'] or '').strip()
+    user_name = (auth_user['user_name'] or '').strip().lower()
     if not user_name:
         return None
 
     table = get_target_table(use_test_table)
-    matches = list(table.search(user=user_name))
+    table_name = _get_target_table_name(use_test_table)
+    user_col = _get_target_user_column(use_test_table)
+    user_hash = crypto_service.hash_user_id(user_name)
+
+    matches = list(table.search(**{user_col: user_hash}))
+    if not matches:
+        # Legacy fallback for rows not yet migrated
+        matches = list(table.search(**{user_col: user_name}))
     if not matches:
         return None
 
     row = matches[0]
+    decrypted = crypto_service.decrypt_row(
+        table_name, row, user_or_id=user_hash, allow_plaintext_legacy=True
+    )
     return {
-        'id': row['id'],
-        'formatted_address': row.get('formatted_address') or '',
-        'city': row.get('city') or '',
+        'id': decrypted['id'],
+        'formatted_address': decrypted.get('formatted_address') or '',
+        'city': decrypted.get('city') or '',
     }
 
 
@@ -801,14 +849,19 @@ def save_map_item(item_id, item_data, use_test_table=True):
     if auth_user is None:
         raise anvil.server.PermissionDenied("You must be logged in to save a map item.")
 
-    user_name = (auth_user['user_name'] or '').strip()
+    user_name = (auth_user['user_name'] or '').strip().lower()
     if not user_name:
         raise ValueError("Authenticated user account is missing a valid user_name.")
 
+    user_hash = crypto_service.hash_user_id(user_name)
+
     table = get_target_table(use_test_table)
+    table_name = _get_target_table_name(use_test_table)
+    user_col = _get_target_user_column(use_test_table)
+
     item_data = dict(item_data or {})
     is_manual_city = bool(item_data.pop('is_manual_city', False))
-    item_data['user'] = user_name
+    item_data[user_col] = user_hash
 
     country = (item_data.get('country_code') or '').strip().upper()
     state = (item_data.get('state') or '').strip().upper()
@@ -863,7 +916,8 @@ def save_map_item(item_id, item_data, use_test_table=True):
             numeric_id = int(item_id)
             candidate = table.get(id=numeric_id)
             if candidate is not None:
-                if (candidate['user'] or '').strip() != user_name:
+                cand_user = (candidate[user_col] or '').strip()
+                if cand_user not in (user_hash, user_name):
                     raise anvil.server.PermissionDenied("You can only replace your own map record.")
                 existing_row = candidate
         except (ValueError, TypeError):
@@ -872,7 +926,10 @@ def save_map_item(item_id, item_data, use_test_table=True):
     if existing_row is not None:
         generated_id = int(existing_row['id'])
         item_data['id'] = generated_id
-        existing_row.update(**item_data)
+        prepared_item = crypto_service.prepare_row_for_save(
+            table_name, item_data, user_or_id=user_hash
+        )
+        existing_row.update(**prepared_item)
     else:
         generated_id = generate_coded_datetime_id(now_utc)
         while (
@@ -881,19 +938,26 @@ def save_map_item(item_id, item_data, use_test_table=True):
         ):
             generated_id += 1
         item_data['id'] = generated_id
-        table.add_row(**item_data)
+        prepared_item = crypto_service.prepare_row_for_save(
+            table_name, item_data, user_or_id=user_hash
+        )
+        table.add_row(**prepared_item)
 
     if is_manual_city and city:
-        manual_data = {
-            'id': generated_id,
-            'user': user_name,
-            'date_time': now_utc,
-            'country_code': country,
-            'state': state,
-            'city': city,
-            'latitude': float(lat) if lat is not None else None,
-            'longitude': float(lon) if lon is not None else None,
-        }
+        manual_data = crypto_service.prepare_row_for_save(
+            "manualcity",
+            {
+                'id': generated_id,
+                'user': user_hash,
+                'date_time': now_utc,
+                'country_code': country,
+                'state': state,
+                'city': city,
+                'latitude': float(lat) if lat is not None else None,
+                'longitude': float(lon) if lon is not None else None,
+            },
+            user_or_id=user_hash,
+        )
         existing_manual = app_tables.manualcity.get(id=generated_id)
         if existing_manual is not None:
             existing_manual.update(**manual_data)
@@ -917,15 +981,19 @@ def save_map_item(item_id, item_data, use_test_table=True):
 
     lookup_table = app_tables.map_user_lookup
     existing_lookup = lookup_table.get(id=generated_id)
-    lookup_data = {
-        'id': generated_id,
-        'user': user_name,
-        'region': region,
-        'country_code': country,
-        'state': state,
-        'city': city,
-        'postal_code': postal_code
-    }
+    lookup_data = crypto_service.prepare_row_for_save(
+        "map_user_lookup",
+        {
+            'id': generated_id,
+            'user': user_hash,
+            'region': region,
+            'country_code': country,
+            'state': state,
+            'city': city,
+            'postal_code': postal_code
+        },
+        user_or_id=user_hash,
+    )
 
     if existing_lookup:
         existing_lookup.update(**lookup_data)
@@ -1073,7 +1141,10 @@ def get_cities_for_state(country_code, state_code):
             state=q.ilike(_escape_like(sc_clean)),
         )
         for row in manual_rows:
-            m_name = (row.get("city") or "").strip()
+            decrypted = crypto_service.decrypt_row(
+                "manualcity", row, allow_plaintext_legacy=True
+            )
+            m_name = (decrypted.get("city") or "").strip()
             if m_name:
                 merged_cities.setdefault(m_name.casefold(), m_name)
     except Exception:
@@ -1131,7 +1202,8 @@ def get_users_for_cluster(cluster_keys, page=1, page_size=100, use_test_table=Fa
             query_filters[k] = v
 
     matching_rows = lookup_table.search(q.fetch_only('user'), **query_filters)
-    unique_users = sorted(list({row['user'] for row in matching_rows if row.get('user')}))
+    raw_users = {row['user'] for row in matching_rows if row.get('user')}
+    unique_users = _resolve_display_users(raw_users)
     total_count = len(unique_users)
 
     if not unique_users:
@@ -1169,7 +1241,6 @@ def _resolve_names_via_pycountry(
     code_clean = str(country_code).strip().upper() if country_code else ""
     state_clean = str(state).strip().upper() if state else ""
 
-    # Never keep raw codes as display names
     if resolved_country.upper() == code_clean:
         resolved_country = ""
     if resolved_state.upper() == state_clean:

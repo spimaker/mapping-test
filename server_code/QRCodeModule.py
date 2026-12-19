@@ -6,25 +6,26 @@ from PIL import Image, ImageDraw, ImageFont
 import anvil.server
 import anvil.users
 from anvil.tables import app_tables
+from . import crypto_service
 
 
 def _get_session_user_row():
-    """Attempt to read the authenticated user row from mapusermodule if available."""
-    for import_path in ("..mapusermodule", "...mapusermodule", "mapusermodule"):
+    """Attempt to read the authenticated user row from MapUserModule if available."""
+    for import_path in ("..MapUserModule", "...MapUserModule", "MapUserModule"):
         try:
-            if import_path == "..mapusermodule":
-                from .. import mapusermodule
-            elif import_path == "...mapusermodule":
-                from ... import mapusermodule
+            if import_path == "..MapUserModule":
+                from .. import MapUserModule
+            elif import_path == "...MapUserModule":
+                from ... import MapUserModule
             else:
-                import mapusermodule
+                import MapUserModule
 
-            if hasattr(mapusermodule, "get_authenticated_user_row"):
-                row = mapusermodule.get_authenticated_user_row()
+            if hasattr(MapUserModule, "get_authenticated_user_row"):
+                row = MapUserModule.get_authenticated_user_row()
                 if row is not None:
                     return row
-            if hasattr(mapusermodule, "get_authenticated_user_name"):
-                name = mapusermodule.get_authenticated_user_name()
+            if hasattr(MapUserModule, "get_authenticated_user_name"):
+                name = MapUserModule.get_authenticated_user_name()
                 if name:
                     return {"user_name": name}
         except Exception:
@@ -58,12 +59,12 @@ def _extract_username_from_record(record) -> str | None:
 def _resolve_username(username: str | None = None) -> str:
     """Resolve the target username from an explicit argument, session, or Anvil user."""
     if username and str(username).strip():
-        return str(username).strip()
+        return str(username).strip().lower()
 
     session_record = _get_session_user_row()
     session_username = _extract_username_from_record(session_record)
     if session_username:
-        return session_username
+        return session_username.lower()
 
     user = anvil.users.get_user()
     if not user:
@@ -71,7 +72,7 @@ def _resolve_username(username: str | None = None) -> str:
 
     anvil_username = _extract_username_from_record(user)
     if anvil_username:
-        return anvil_username
+        return anvil_username.lower()
 
     raise ValueError("Logged-in user record does not have a username.")
 
@@ -87,23 +88,24 @@ def _get_user_profile_table():
     return None
 
 
-def _get_qr_media_from_row(row):
-    """Read saved QR media from a User_profile row across column name variations."""
+def _get_qr_media_from_row(row, resolved_user: str):
+    """Read and decrypt saved QR media from a User_profile row across column variations."""
     if row is None:
         return None
+    user_hash = crypto_service.hash_user_id(resolved_user)
+    decrypted = crypto_service.decrypt_row(
+        "user_profile", row, user_or_id=user_hash, allow_plaintext_legacy=True
+    )
     for col in ("qr_code", "QR_code"):
-        try:
-            val = row[col]
-            if val is not None:
-                return val
-        except Exception:
-            continue
+        val = decrypted.get(col)
+        if val is not None:
+            return val
     return None
 
 
 def _find_user_profile_row(user_name: str):
-    """Find the User_profile row for user_name (case-insensitive)."""
-    clean_user = (user_name or "").strip()
+    """Find the User_profile row by hashed user ID (with legacy plaintext fallback)."""
+    clean_user = (user_name or "").strip().lower()
     if not clean_user:
         return None
 
@@ -111,20 +113,22 @@ def _find_user_profile_row(user_name: str):
     if profile_tbl is None:
         return None
 
-    try:
-        row = profile_tbl.get(user=clean_user)
-        if row is not None:
-            return row
-    except Exception:
-        pass
+    user_hash = crypto_service.hash_user_id(clean_user)
 
-    target_lower = clean_user.lower()
+    for search_val in (user_hash, clean_user):
+        try:
+            row = profile_tbl.get(user=search_val)
+            if row is not None:
+                return row
+        except Exception:
+            pass
+
     try:
         return next(
             (
                 r
                 for r in profile_tbl.search()
-                if str(r["user"] or "").strip().lower() == target_lower
+                if str(r["user"] or "").strip().lower() in (user_hash, clean_user)
             ),
             None,
         )
@@ -133,8 +137,8 @@ def _find_user_profile_row(user_name: str):
 
 
 def _save_qr_to_user_profile(user_name: str, qr_media: anvil.BlobMedia):
-    """Save generated QR Media into User_profile.qr_code for user_name."""
-    clean_user = (user_name or "").strip()
+    """Save generated QR Media into User_profile.qr_code with hashed user ID."""
+    clean_user = (user_name or "").strip().lower()
     if not clean_user:
         return
 
@@ -157,11 +161,17 @@ def _save_qr_to_user_profile(user_name: str, qr_media: anvil.BlobMedia):
     if profile_tbl is None:
         return
 
+    user_hash = crypto_service.hash_user_id(clean_user)
     row = _find_user_profile_row(clean_user)
+    prepared = crypto_service.prepare_row_for_save(
+        "user_profile",
+        {"user": user_hash, "qr_code": qr_media},
+        user_or_id=user_hash,
+    )
     if row is None:
-        profile_tbl.add_row(user=clean_user, qr_code=qr_media)
+        profile_tbl.add_row(**prepared)
     else:
-        row.update(qr_code=qr_media)
+        row.update(**prepared)
 
 
 @anvil.server.callable
@@ -173,7 +183,7 @@ def get_user_qr_media(username: str | None = None):
         return None
 
     row = _find_user_profile_row(resolved_user)
-    return _get_qr_media_from_row(row)
+    return _get_qr_media_from_row(row, resolved_user)
 
 
 def _normalize_lines(text_value) -> list[str]:

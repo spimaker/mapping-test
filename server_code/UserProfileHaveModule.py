@@ -4,6 +4,7 @@ from anvil.tables import app_tables
 from datetime import datetime, timezone
 import secrets
 from . import MapUserModule
+from . import crypto_service
 
 
 def _get_user_key():
@@ -32,26 +33,42 @@ def _new_record_id(now, used_ids):
 def get_have_done_answers():
   """Return a plain dict of {question_number: answer} for the current user."""
   user_key = _get_user_key()
-  rows = app_tables.user_profile_have.search(user=user_key)
-  return {row["question"]: row["answer"] for row in rows}
+  user_hash = crypto_service.hash_user_id(user_key)
+
+  rows = list(app_tables.user_profile_have.search(user=user_hash))
+  if not rows:
+    # Legacy fallback for rows not yet migrated
+    rows = list(app_tables.user_profile_have.search(user=user_key))
+
+  answers = {}
+  for row in rows:
+    decrypted = crypto_service.decrypt_row(
+        "user_profile_have", row, user_or_id=user_hash, allow_plaintext_legacy=True
+    )
+    answers[decrypted["question"]] = decrypted["answer"]
+  return answers
 
 
 @anvil.server.callable
 @anvil.tables.in_transaction
 def save_have_done_answers(answers):
   """
-  Save or update rows in User_profile_have.
+  Save or update rows in User_profile_have with hashed user ID and encrypted policy fields.
   Expects: [{"question": 1, "answer": "yes"}, ...]
   """
   user_key = _get_user_key()
+  user_hash = crypto_service.hash_user_id(user_key)
   now = datetime.now(timezone.utc)
   used_ids = set()
 
-  # Map existing rows for this user by question number
   existing = {
-    row["question"]: row
-    for row in app_tables.user_profile_have.search(user=user_key)
+      row["question"]: row
+      for row in app_tables.user_profile_have.search(user=user_hash)
   }
+
+  # Include legacy unmigrated rows so they update in place and migrate their user hash
+  for row in app_tables.user_profile_have.search(user=user_key):
+    existing.setdefault(row["question"], row)
 
   for item in answers:
     q_num = item["question"]
@@ -61,12 +78,22 @@ def save_have_done_answers(answers):
       continue
 
     if q_num in existing:
-      existing[q_num]["answer"] = ans
-    else:
-      app_tables.user_profile_have.add_row(
-        id=_new_record_id(now, used_ids),
-        question=q_num,
-        created_date=now,
-        user=user_key,
-        answer=ans,
+      prepared = crypto_service.prepare_row_for_save(
+          "user_profile_have",
+          {"user": user_hash, "answer": ans},
+          user_or_id=user_hash,
       )
+      existing[q_num].update(**prepared)
+    else:
+      prepared = crypto_service.prepare_row_for_save(
+          "user_profile_have",
+          {
+              "id": _new_record_id(now, used_ids),
+              "question": q_num,
+              "created_date": now,
+              "user": user_hash,
+              "answer": ans,
+          },
+          user_or_id=user_hash,
+      )
+      app_tables.user_profile_have.add_row(**prepared)

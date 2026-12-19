@@ -8,6 +8,7 @@ import anvil.tables as tables
 import anvil.tables.query as q
 from anvil.tables import app_tables
 import anvil.server
+from . import crypto_service
 
 
 def is_valid_email(email):
@@ -84,7 +85,7 @@ def _find_user_by_username(user_name):
 
 
 def _find_user_profile_row(user_name):
-  """Strict lowercase lookup in User_profile by user column."""
+  """Lookup in User_profile by hashed user ID (with legacy plaintext fallback)."""
   clean_user = (user_name or "").strip().lower()
   if not clean_user:
     return None
@@ -93,6 +94,16 @@ def _find_user_profile_row(user_name):
   if profile_tbl is None:
     return None
 
+  user_hash = crypto_service.hash_user_id(clean_user)
+
+  try:
+    row = profile_tbl.get(user=user_hash)
+    if row is not None:
+      return row
+  except Exception:
+    pass
+
+  # Legacy fallback for rows not yet migrated
   try:
     row = profile_tbl.get(user=clean_user)
     if row is not None:
@@ -105,7 +116,7 @@ def _find_user_profile_row(user_name):
         (
             r
             for r in profile_tbl.search()
-            if str(_safe_get(r, "user") or "").strip().lower() == clean_user
+            if str(_safe_get(r, "user") or "").strip().lower() in (user_hash, clean_user)
         ),
         None,
     )
@@ -114,7 +125,7 @@ def _find_user_profile_row(user_name):
 
 
 def _sync_user_profile(user_name, qr_media=None):
-  """Creates or updates the User_profile row with strict lowercase user_name."""
+  """Creates or updates the User_profile row with hashed user ID and encrypted policy fields."""
   clean_user = (user_name or "").strip().lower()
   if not clean_user:
     return None
@@ -123,20 +134,29 @@ def _sync_user_profile(user_name, qr_media=None):
   if profile_tbl is None:
     return None
 
+  user_hash = crypto_service.hash_user_id(clean_user)
   row = _find_user_profile_row(clean_user)
+
   if row is None:
-    row_data = {"user": clean_user}
+    row_data = {"user": user_hash}
     if qr_media is not None:
       row_data["qr_code"] = qr_media
-    return profile_tbl.add_row(**row_data)
+    prepared = crypto_service.prepare_row_for_save(
+        "user_profile", row_data, user_or_id=user_hash
+    )
+    return profile_tbl.add_row(**prepared)
 
   updates = {}
-  if str(_safe_get(row, "user") or "") != clean_user:
-    updates["user"] = clean_user
+  if _safe_get(row, "user") != user_hash:
+    updates["user"] = user_hash
   if qr_media is not None:
     updates["qr_code"] = qr_media
+
   if updates:
-    row.update(**updates)
+    prepared = crypto_service.prepare_row_for_save(
+        "user_profile", updates, user_or_id=user_hash
+    )
+    row.update(**prepared)
   return row
 
 
@@ -192,7 +212,6 @@ def register_user(
         ),
     }
 
-  # 1. Duplicate user_name check (strict lowercase)
   if _find_user_by_username(clean_user_name) is not None:
     return {
         "status": "error",
@@ -202,30 +221,28 @@ def register_user(
         ),
     }
 
-  # 2. Duplicate email check
   if _find_user_by_email(clean_email) is not None:
     return {
         "status": "error",
         "message": "An account with that email address already exists.",
     }
 
-  # 3. Create new user row aligned with the users table schema
   now_utc = datetime.now(timezone.utc)
-  user = app_tables.users.add_row(
-      email=clean_email,
-      user_name=clean_user_name,
-      first_name=(first_name or "").strip(),
-      last_name=(last_name or "").strip(),
-      mobile_phone=(mobile_phone or "").strip(),
-      confirmed_email=False,
-      enabled=True,
-      signed_up=now_utc,
-  )
+  raw_user_data = {
+      "email": clean_email,
+      "user_name": clean_user_name,
+      "first_name": (first_name or "").strip(),
+      "last_name": (last_name or "").strip(),
+      "mobile_phone": (mobile_phone or "").strip(),
+      "confirmed_email": False,
+      "enabled": True,
+      "signed_up": now_utc,
+  }
+  prepared_user = crypto_service.prepare_row_for_save("users", raw_user_data)
+  user = app_tables.users.add_row(**prepared_user)
 
-  # 4. Create initial User_profile row with user set to lowercase user_name
   _sync_user_profile(clean_user_name)
 
-  # 5. Generate and email OTP
   return _generate_and_send_otp(user, clean_email)
 
 
@@ -385,27 +402,31 @@ def clear_authenticated_user():
 
 
 def _find_row_by_user_name(table, user_name):
-  """Finds a row in MapItems_Test or Map_user_lookup matching strict lowercase user (text)."""
+  """Finds a row matching hashed user ID (with legacy plaintext fallback)."""
   if table is None or not user_name:
     return None
   target = str(user_name).strip().lower()
   if not target:
     return None
 
-  for col in ("user", "user_name", "username"):
-    try:
-      row = table.get(**{col: target})
-      if row is not None:
-        return row
-    except Exception:
-      pass
+  user_hash = crypto_service.hash_user_id(target)
 
+  for search_val in (user_hash, target):
+    for col in ("user", "user_name", "username"):
+      try:
+        row = table.get(**{col: search_val})
+        if row is not None:
+          return row
+      except Exception:
+        pass
+
+  for col in ("user", "user_name", "username"):
     try:
       matched = next(
           (
               r
               for r in table.search()
-              if str(_safe_get(r, col) or "").strip().lower() == target
+              if str(_safe_get(r, col) or "").strip().lower() in (user_hash, target)
           ),
           None,
       )
@@ -457,25 +478,32 @@ def get_logged_in_user_postal_location(use_test_table=True):
   if not user_name:
     return None
 
+  user_hash = crypto_service.hash_user_id(user_name)
   postal_code = None
   lat = None
   lon = None
 
-  # 1. Check MapItems_Test (or MapItems) where user column matches user_name
-  items_tbl_name = "MapItems_Test" if use_test_table else "MapItems"
+  # 1. Check MapItems_Test (or MapItems)
+  items_tbl_name = "mapitems_test" if use_test_table else "mapitems"
   items_row = _find_row_by_user_name(_get_table(items_tbl_name), user_name)
   if items_row is not None:
-    raw_postal = _safe_get(items_row, "postal_code")
+    decrypted_item = crypto_service.decrypt_row(
+        items_tbl_name, items_row, user_or_id=user_hash, allow_plaintext_legacy=True
+    )
+    raw_postal = decrypted_item.get("postal_code")
     if raw_postal:
       postal_code = str(raw_postal).strip()
-    lat = _safe_get(items_row, "latitude")
-    lon = _safe_get(items_row, "longitude")
+    lat = decrypted_item.get("latitude")
+    lon = decrypted_item.get("longitude")
 
-  # 2. Check Map_user_lookup where user column matches user_name
+  # 2. Check Map_user_lookup
   if not postal_code:
     lookup_row = _find_row_by_user_name(_get_table("Map_user_lookup"), user_name)
     if lookup_row is not None:
-      raw_postal = _safe_get(lookup_row, "postal_code")
+      decrypted_lookup = crypto_service.decrypt_row(
+          "map_user_lookup", lookup_row, user_or_id=user_hash, allow_plaintext_legacy=True
+      )
+      raw_postal = decrypted_lookup.get("postal_code")
       if raw_postal:
         postal_code = str(raw_postal).strip()
 

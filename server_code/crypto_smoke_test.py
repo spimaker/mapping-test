@@ -1,12 +1,12 @@
 from datetime import date, datetime, timezone
 import anvil
-import crypto_service
+from . import crypto_service
 
 
 def run_smoke_tests():
   # 1. User hashing consistency & idempotency
   h1 = crypto_service.hash_user_id("jarea")
-  h2 = crypto_service.hash_user_id("jarea")
+  h2 = crypto_service.hash_user_id("Jarea")
   h3 = crypto_service.hash_user_id(h1)  # Should not double-hash
   assert h1.startswith("uh_")
   assert h1 == h2 == h3, "User hash consistency failed"

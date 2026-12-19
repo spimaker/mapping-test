@@ -19,48 +19,49 @@ ENCRYPTION_KEY_NAME = "data_encryption_key"
 USER_HASH_PREFIX = "uh_"
 CIPHER_PREFIX = "enc_v1:"
 
-# Matches your existing `user` column values (e.g. "jarea") to Users.user_name.
 # Supported options: "user_name", "row_id", "email"
 USER_ROW_IDENTIFIER = "user_name"
 CASE_INSENSITIVE_USER_ID = True
 
-# Central registry of Naturist Map tables and columns.
+# Central registry of tables and columns to encrypt.
 # Add column names to "encrypted_columns" whenever you decide what to encrypt.
 ENCRYPTION_POLICY = {
     "map_user_lookup": {
         "hash_user_column": "user",
         "bind_to_user": True,
-        "encrypted_columns": [
-            # Example: "postal_code",
-        ],
+        "encrypted_columns": [],
     },
     "mapitems_test": {
         "hash_user_column": "user",
         "bind_to_user": True,
-        "encrypted_columns": [
-            # Example: "address_1", "address_2", "formatted_address",
-        ],
+        "encrypted_columns": [],
+    },
+    "mapitems": {
+        "hash_user_column": "user_name",
+        "bind_to_user": True,
+        "encrypted_columns": [],
+    },
+    "manualcity": {
+        "hash_user_column": "user",
+        "bind_to_user": True,
+        "encrypted_columns": [],
     },
     "user_profile": {
         "hash_user_column": "user",
         "bind_to_user": True,
-        "encrypted_columns": [
-            # Example: "first_name", "last_name", "header_statement",
-        ],
+        "encrypted_columns": [],
     },
     "user_profile_have": {
         "hash_user_column": "user",
         "bind_to_user": True,
-        "encrypted_columns": [
-            # Example: "answer",
-        ],
+        "encrypted_columns": [],
     },
     "users": {
         "hash_user_column": None,
         "bind_to_user": False,
         "encrypted_columns": [
-            # Note: Do NOT add "email" here if using anvil.users login.
-            # Example: "first_name", "last_name", "mobile_phone",
+            # Do NOT add "email" or "user_name" here.
+            # Example later: "first_name", "last_name", "mobile_phone",
         ],
     },
 }
@@ -81,28 +82,30 @@ def is_hashed_user_id(value):
   return isinstance(value, str) and value.startswith(USER_HASH_PREFIX)
 
 
-def _extract_raw_user_id(user_or_id):
-  """Accepts an Anvil Users row or a string identifier."""
+def extract_raw_user_id(user_or_id):
+  """Accepts an Anvil Users row or a string identifier and normalizes it."""
   if user_or_id is None:
     raise ValueError("user_or_id cannot be None.")
 
-  # Anvil table row (e.g. from anvil.users.get_user())
   if hasattr(user_or_id, "get_id") and callable(user_or_id.get_id):
     if USER_ROW_IDENTIFIER == "user_name":
-      uname = user_or_id["user_name"]
-      if not uname:
+      raw = user_or_id["user_name"]
+      if not raw:
         raise ValueError("User row has no user_name.")
-      return uname.strip()  # Use .strip().lower() if usernames are case-insensitive
+      raw = str(raw).strip()
+      return raw.lower() if CASE_INSENSITIVE_USER_ID else raw
     if USER_ROW_IDENTIFIER == "email":
       email = user_or_id["email"]
       if not email:
         raise ValueError("User row has no email.")
-      return email.strip().lower()
+      return str(email).strip().lower()
     return str(user_or_id.get_id())
 
-  raw = str(user_or_id).strip()  # Match .lower() here if case-insensitive
+  raw = str(user_or_id).strip()
   if not raw:
     raise ValueError("User identifier cannot be empty.")
+  if USER_ROW_IDENTIFIER in ("user_name", "email") and CASE_INSENSITIVE_USER_ID:
+    return raw.lower()
   return raw
 
 
@@ -114,7 +117,7 @@ def hash_user_id(user_or_id):
   if isinstance(user_or_id, str) and is_hashed_user_id(user_or_id):
     return user_or_id
 
-  raw_id = _extract_raw_user_id(user_or_id)
+  raw_id = extract_raw_user_id(user_or_id)
   digest = hmac.new(
       _get_pepper_bytes(),
       raw_id.encode("utf-8"),
@@ -384,7 +387,10 @@ def decrypt_row(table_name, row, user_or_id=None, allow_plaintext_legacy=False):
     if user_or_id is not None:
       expected_hash = hash_user_id(user_or_id)
       if allow_plaintext_legacy and not is_hashed_user_id(row_user_val):
-        if row_user_val != _extract_raw_user_id(user_or_id):
+        raw_row_val = str(row_user_val or "").strip()
+        if CASE_INSENSITIVE_USER_ID:
+          raw_row_val = raw_row_val.lower()
+        if raw_row_val != extract_raw_user_id(user_or_id):
           raise ValueError("Row ownership mismatch for the supplied user.")
       elif row_user_val != expected_hash:
         raise ValueError("Row ownership mismatch for the supplied user.")
