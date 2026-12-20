@@ -949,6 +949,10 @@ db_schema:
       client_hidden: false
       name: profile_id
       type: number
+    - admin_ui: {width: 200}
+      client_hidden: false
+      name: email_hash
+      type: string
     indexes: []
     server: full
     title: Users
