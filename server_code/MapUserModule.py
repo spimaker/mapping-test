@@ -43,28 +43,39 @@ def _get_table(name):
 
 
 def _find_user_by_email(email):
-  """Case-insensitive lookup in app_tables.users by email."""
+  """Lookup in app_tables.users by email_hash (with legacy plaintext fallback)."""
   target = (email or "").strip().lower()
   if not target:
     return None
+
+  email_hash = crypto_service.hash_email(target)
+
+  # 1. Primary lookup via email_hash
+  try:
+    row = app_tables.users.get(email_hash=email_hash)
+    if row is not None:
+      return row
+  except Exception:
+    pass
+
+  # 2. Legacy fallback for rows not yet migrated to email_hash
   try:
     row = app_tables.users.get(email=target)
     if row is not None:
       return row
   except Exception:
     pass
-  return next(
-      (
-          row
-          for row in app_tables.users.search()
-          if (row["email"] or "").strip().lower() == target
-      ),
-      None,
-  )
+
+  for row in app_tables.users.search():
+    raw_email = row["email"]
+    if raw_email and not crypto_service.is_encrypted_value(raw_email):
+      if str(raw_email).strip().lower() == target:
+        return row
+  return None
 
 
 def _find_user_by_username(user_name):
-  """Strict lowercase lookup in app_tables.users by user_name."""
+  """Strict lowercase lookup in app_tables.users by user_name (unhashed/unencrypted)."""
   target = (user_name or "").strip().lower()
   if not target:
     return None
@@ -103,7 +114,6 @@ def _find_user_profile_row(user_name):
   except Exception:
     pass
 
-  # Legacy fallback for rows not yet migrated
   try:
     row = profile_tbl.get(user=clean_user)
     if row is not None:
@@ -483,7 +493,6 @@ def get_logged_in_user_postal_location(use_test_table=True):
   lat = None
   lon = None
 
-  # 1. Check MapItems_Test (or MapItems)
   items_tbl_name = "mapitems_test" if use_test_table else "mapitems"
   items_row = _find_row_by_user_name(_get_table(items_tbl_name), user_name)
   if items_row is not None:
@@ -496,7 +505,6 @@ def get_logged_in_user_postal_location(use_test_table=True):
     lat = decrypted_item.get("latitude")
     lon = decrypted_item.get("longitude")
 
-  # 2. Check Map_user_lookup
   if not postal_code:
     lookup_row = _find_row_by_user_name(_get_table("Map_user_lookup"), user_name)
     if lookup_row is not None:
@@ -507,7 +515,6 @@ def get_logged_in_user_postal_location(use_test_table=True):
       if raw_postal:
         postal_code = str(raw_postal).strip()
 
-  # 3. Resolve coordinates from Map_postal_summary using postal_code
   if postal_code and (lat is None or lon is None):
     summary_lat, summary_lon = _coords_from_postal_summary(postal_code)
     if lat is None:
@@ -527,24 +534,7 @@ def get_logged_in_user_postal_location(use_test_table=True):
 
 @anvil.server.callable
 def is_email_registered(email):
-  cleaned = (email or "").strip().lower()
-  if not cleaned:
-    return False
-
-  users_tbl = getattr(app_tables, "users", None)
-  if users_tbl is None:
-    return False
-
-  row = users_tbl.get(email=cleaned)
-  if row is not None:
-    return True
-
-  for u in users_tbl.search():
-    existing = (u["email"] or "").strip().lower() if "email" in u else ""
-    if existing == cleaned:
-      return True
-
-  return False
+  return _find_user_by_email(email) is not None
 
 
 @anvil.server.callable

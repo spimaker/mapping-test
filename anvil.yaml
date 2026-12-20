@@ -839,23 +839,23 @@ db_schema:
       type: string
     - admin_ui: {width: 200}
       client_hidden: false
-      name: mapitem_id
-      type: number
-    - admin_ui: {width: 200}
-      client_hidden: false
-      name: demo_survey_id
-      type: number
-    - admin_ui: {width: 200}
-      client_hidden: false
-      name: birth_date
-      type: date
-    - admin_ui: {width: 200}
-      client_hidden: false
       name: pronouns
       type: string
     - admin_ui: {width: 200}
       client_hidden: false
       name: nudity_means
+      type: string
+    - admin_ui: {order: 10, width: 200}
+      client_hidden: false
+      name: mapitem_id
+      type: string
+    - admin_ui: {order: 11, width: 200}
+      client_hidden: false
+      name: demo_survey_id
+      type: string
+    - admin_ui: {order: 12, width: 200}
+      client_hidden: false
+      name: birth_date
       type: string
     indexes: []
     server: full
