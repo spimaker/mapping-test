@@ -914,8 +914,9 @@ def save_map_item(item_id, item_data, use_test_table=True):
     if item_id is not None and str(item_id).strip() != '':
         try:
             numeric_id = int(item_id)
-            candidate = table.get(id=numeric_id)
-            if candidate is not None:
+            candidates = list(table.search(id=numeric_id))
+            if candidates:
+                candidate = candidates[0]
                 cand_user = (candidate[user_col] or '').strip()
                 if cand_user not in (user_hash, user_name):
                     raise anvil.server.PermissionDenied("You can only replace your own map record.")
@@ -932,10 +933,7 @@ def save_map_item(item_id, item_data, use_test_table=True):
         existing_row.update(**prepared_item)
     else:
         generated_id = generate_coded_datetime_id(now_utc)
-        while (
-            table.get(id=generated_id) is not None
-            or app_tables.manualcity.get(id=generated_id) is not None
-        ):
+        while list(table.search(id=generated_id)):
             generated_id += 1
         item_data['id'] = generated_id
         prepared_item = crypto_service.prepare_row_for_save(
@@ -943,11 +941,20 @@ def save_map_item(item_id, item_data, use_test_table=True):
         )
         table.add_row(**prepared_item)
 
+    # ManualCity is an append-only shared city log; never overwritten or deleted
+    # when a user changes their MapItems_Test address.
     if is_manual_city and city:
-        manual_data = crypto_service.prepare_row_for_save(
-            "manualcity",
-            {
-                'id': generated_id,
+        already_listed = any(
+            (r.get('city') or '').strip().casefold() == city.casefold()
+            for r in app_tables.manualcity.search(country_code=country, state=state)
+        )
+        if not already_listed:
+            manual_id = generate_coded_datetime_id(now_utc)
+            while list(app_tables.manualcity.search(id=manual_id)):
+                manual_id += 1
+
+            manual_row = {
+                'id': manual_id,
                 'user': user_hash,
                 'date_time': now_utc,
                 'country_code': country,
@@ -955,18 +962,12 @@ def save_map_item(item_id, item_data, use_test_table=True):
                 'city': city,
                 'latitude': float(lat) if lat is not None else None,
                 'longitude': float(lon) if lon is not None else None,
-            },
-            user_or_id=user_hash,
-        )
-        existing_manual = app_tables.manualcity.get(id=generated_id)
-        if existing_manual is not None:
-            existing_manual.update(**manual_data)
-        else:
-            app_tables.manualcity.add_row(**manual_data)
-    elif existing_row is not None:
-        existing_manual = app_tables.manualcity.get(id=generated_id)
-        if existing_manual is not None:
-            existing_manual.delete()
+                # Uncomment after adding a 'mapitem_id' (number) column to ManualCity:
+                'mapitems_id': generated_id,
+            }
+            app_tables.manualcity.add_row(
+                **crypto_service.prepare_row_for_save("manualcity", manual_row, user_or_id=user_hash)
+            )
 
     if lat is not None and lon is not None:
         try:
@@ -979,10 +980,9 @@ def save_map_item(item_id, item_data, use_test_table=True):
                 (app_tables.map_postal_summary, {'country_code': country, 'postal_code': postal_code}),
             ]
             for s_table, s_query in summary_targets:
-                # Always update on new record, or create the summary tier if missing on replace
                 if existing_row is None or (
                     all(v is not None and str(v).strip() != "" for v in s_query.values())
-                    and s_table.get(**s_query) is None
+                    and not list(s_table.search(**s_query))
                 ):
                     update_summary_tier(s_table, s_query, lat_f, lon_f)
         except Exception:
@@ -1019,7 +1019,7 @@ def save_map_item(item_id, item_data, use_test_table=True):
         lookup_table.add_row(**lookup_data)
 
     return generated_id
-
+  
 def update_summary_tier(summary_table, query_dict, lat, lon):
     if not query_dict or any(
         v is None or str(v).strip() == "" for v in query_dict.values()
