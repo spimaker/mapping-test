@@ -968,19 +968,34 @@ def save_map_item(item_id, item_data, use_test_table=True):
         if existing_manual is not None:
             existing_manual.delete()
 
-    if lat is not None and lon is not None and existing_row is None:
+    if lat is not None and lon is not None:
         try:
             lat_f, lon_f = float(lat), float(lon)
-            update_summary_tier(app_tables.map_region_summary, {'region': region}, lat_f, lon_f)
-            update_summary_tier(app_tables.map_country_summary, {'country_code': country}, lat_f, lon_f)
-            update_summary_tier(app_tables.map_state_summary, {'country_code': country, 'state': state}, lat_f, lon_f)
-            update_summary_tier(app_tables.map_city_summary, {'country_code': country, 'state': state, 'city': city}, lat_f, lon_f)
-            update_summary_tier(app_tables.map_postal_summary, {'country_code': country, 'postal_code': postal_code}, lat_f, lon_f)
+            summary_targets = [
+                (app_tables.map_region_summary, {'region': region}),
+                (app_tables.map_country_summary, {'country_code': country}),
+                (app_tables.map_state_summary, {'country_code': country, 'state': state}),
+                (app_tables.map_city_summary, {'country_code': country, 'state': state, 'city': city}),
+                (app_tables.map_postal_summary, {'country_code': country, 'postal_code': postal_code}),
+            ]
+            for s_table, s_query in summary_targets:
+                # Always update on new record, or create the summary tier if missing on replace
+                if existing_row is None or (
+                    all(v is not None and str(v).strip() != "" for v in s_query.values())
+                    and s_table.get(**s_query) is None
+                ):
+                    update_summary_tier(s_table, s_query, lat_f, lon_f)
         except Exception:
             pass
 
     lookup_table = app_tables.map_user_lookup
-    existing_lookup = lookup_table.get(id=generated_id)
+
+    # Remove any stale lookup rows for this user (hashed or legacy unhashed)
+    for stale_user_val in (user_hash, user_name):
+        for stale_row in list(lookup_table.search(user=stale_user_val)):
+            if stale_row['id'] != generated_id:
+                stale_row.delete()
+
     lookup_data = crypto_service.prepare_row_for_save(
         "map_user_lookup",
         {
@@ -995,13 +1010,15 @@ def save_map_item(item_id, item_data, use_test_table=True):
         user_or_id=user_hash,
     )
 
-    if existing_lookup:
-        existing_lookup.update(**lookup_data)
+    existing_lookups = list(lookup_table.search(id=generated_id))
+    if existing_lookups:
+        existing_lookups[0].update(**lookup_data)
+        for dup in existing_lookups[1:]:
+            dup.delete()
     else:
         lookup_table.add_row(**lookup_data)
 
     return generated_id
-
 
 def update_summary_tier(summary_table, query_dict, lat, lon):
     if not query_dict or any(
