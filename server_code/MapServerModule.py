@@ -827,7 +827,6 @@ def check_existing_map_item(use_test_table=True):
 
     matches = list(table.search(**{user_col: user_hash}))
     if not matches:
-        # Legacy fallback for rows not yet migrated
         matches = list(table.search(**{user_col: user_name}))
     if not matches:
         return None
@@ -838,10 +837,12 @@ def check_existing_map_item(use_test_table=True):
     )
     return {
         'id': decrypted['id'],
-        'formatted_address': decrypted.get('formatted_address') or '',
+        'address_1': decrypted.get('address_1') or '',
         'city': decrypted.get('city') or '',
+        'state': decrypted.get('state') or '',
+        'postal_code': decrypted.get('postal_code') or '',
+        'formatted_address': decrypted.get('formatted_address') or '',
     }
-
 
 @anvil.server.callable
 def save_map_item(item_id, item_data, use_test_table=True):
@@ -1337,3 +1338,222 @@ def randomize_mapitem_dates_task():
 def start_randomize_mapitem_dates():
     task = anvil.server.launch_background_task('randomize_mapitem_dates_task')
     return f"Started date randomization & scorecard rollup task (Task ID: {task.get_id()})."
+
+def _compute_zoom_from_bbox(min_lat, max_lat, min_lon, max_lon, default_zoom=6):
+    try:
+        mid_lat = (float(min_lat) + float(max_lat)) / 2.0
+        lat_span = abs(float(max_lat) - float(min_lat))
+        lon_span = abs(float(max_lon) - float(min_lon)) * max(0.1, math.cos(math.radians(mid_lat)))
+        span = max(lat_span, lon_span, 0.04)
+        zoom = int(math.floor(math.log2(700.0 / span)))
+        return max(3, min(14, zoom))
+    except Exception:
+        return default_zoom
+
+
+@anvil.server.callable
+def search_map_location_markers(country_code, state, city=None):
+    """
+    Returns center, zoom, and blue dot markers for Search_Button:
+    - If city is None/blank (State focus): all cities in that state from map_city_summary.
+    - If city is provided (City focus): all postal codes for that city from map_user_lookup + map_postal_summary.
+    """
+    cc = (country_code or '').strip().upper()
+    st = (state or '').strip().upper()
+    ct = (city or '').strip()
+
+    if not cc or not st:
+        raise ValueError("Country and State are required.")
+
+    markers = []
+    lats, lons = [], []
+    min_lats, max_lats, min_lons, max_lons = [], [], [], []
+
+    if not ct:
+        # ---- STATE FOCUS: blue dots for all cities in this state ----
+        city_rows = list(
+            app_tables.map_city_summary.search(
+                q.fetch_only('country_code', 'state', 'city', 'center_lat', 'center_lon',
+                             'min_lat', 'max_lat', 'min_lon', 'max_lon', 'user_count'),
+                country_code=cc,
+                state=st,
+            )
+        )
+        for row in city_rows:
+            count = int(row.get('user_count') or 0)
+            coords = _sanitize_coords(row.get('center_lat'), row.get('center_lon'), state=st)
+            city_name = (row.get('city') or '').strip()
+            if not coords or count <= 0 or not city_name:
+                continue
+
+            lat_f, lon_f = coords
+            lats.append(lat_f)
+            lons.append(lon_f)
+            min_lats.append(float(row['min_lat']) if row.get('min_lat') is not None else lat_f)
+            max_lats.append(float(row['max_lat']) if row.get('max_lat') is not None else lat_f)
+            min_lons.append(float(row['min_lon']) if row.get('min_lon') is not None else lon_f)
+            max_lons.append(float(row['max_lon']) if row.get('max_lon') is not None else lon_f)
+
+            markers.append({
+                'lat': lat_f,
+                'lon': lon_f,
+                'color': get_marker_color(count),
+                'scale': get_marker_scale(count),
+                'title': f"{city_name.title()} ({count} users)",
+                'user_count': count,
+                'keys': {
+                    'country_code': cc,
+                    'state': st,
+                    'city': city_name,
+                },
+            })
+
+        markers.sort(key=lambda m: m['user_count'], reverse=True)
+        markers = markers[:MAX_RENDER_MARKERS]
+
+        state_row = None
+        state_rows = list(app_tables.map_state_summary.search(country_code=cc, state=st))
+        if state_rows:
+            state_row = state_rows[0]
+
+        if state_row and state_row.get('center_lat') is not None and state_row.get('center_lon') is not None:
+            center_lat = float(state_row['center_lat'])
+            center_lon = float(state_row['center_lon'])
+            zoom = _compute_zoom_from_bbox(
+                state_row.get('min_lat') or center_lat,
+                state_row.get('max_lat') or center_lat,
+                state_row.get('min_lon') or center_lon,
+                state_row.get('max_lon') or center_lon,
+                default_zoom=6,
+            )
+        elif lats:
+            min_la, max_la = min(min_lats), max(max_lats)
+            min_lo, max_lo = min(min_lons), max(max_lons)
+            center_lat = (min_la + max_la) / 2.0
+            center_lon = (min_lo + max_lo) / 2.0
+            zoom = _compute_zoom_from_bbox(min_la, max_la, min_lo, max_lo, default_zoom=6)
+        else:
+            center_lat, center_lon, zoom = 39.5, -98.35, 6
+            try:
+                _, st_name = _resolve_names_via_pycountry(country_code=cc, state=st)
+                loc = geolocator.geocode({"state": st_name or st, "country": cc.lower()}, timeout=10)
+                if loc:
+                    center_lat, center_lon = float(loc.latitude), float(loc.longitude)
+            except Exception:
+                pass
+
+        return {
+            'focus': 'state',
+            'center': {'lat': center_lat, 'lon': center_lon},
+            'zoom': zoom,
+            'markers': markers,
+        }
+
+    # ---- CITY FOCUS: blue dots for all postal codes in this city ----
+    city_pattern = _escape_like(ct)
+    lookup_rows = list(
+        app_tables.map_user_lookup.search(
+            q.fetch_only('postal_code', 'user'),
+            country_code=cc,
+            state=st,
+            city=q.ilike(city_pattern),
+        )
+    )
+
+    postal_users = {}
+    for r in lookup_rows:
+        pc = (r.get('postal_code') or '').strip()
+        if pc:
+            postal_users.setdefault(pc, set())
+            if r.get('user'):
+                postal_users[pc].add(r['user'])
+
+    for pc, u_set in postal_users.items():
+        p_rows = list(app_tables.map_postal_summary.search(country_code=cc, postal_code=pc))
+        p_row = p_rows[0] if p_rows else None
+
+        lat_f = lon_f = None
+        if p_row and p_row.get('center_lat') is not None and p_row.get('center_lon') is not None:
+            coords = _sanitize_coords(p_row['center_lat'], p_row['center_lon'], state=st)
+            if coords:
+                lat_f, lon_f = coords
+
+        if lat_f is None or lon_f is None:
+            # Fallback to mapitems_test if postal summary row is missing
+            item_rows = list(
+                app_tables.mapitems_test.search(
+                    q.fetch_only('latitude', 'longitude'),
+                    country_code=cc,
+                    state=st,
+                    postal_code=pc,
+                )
+            )
+            valid_pts = [
+                _sanitize_coords(ir.get('latitude'), ir.get('longitude'), state=st)
+                for ir in item_rows
+            ]
+            valid_pts = [pt for pt in valid_pts if pt is not None]
+            if valid_pts:
+                lat_f = sum(p[0] for p in valid_pts) / len(valid_pts)
+                lon_f = sum(p[1] for p in valid_pts) / len(valid_pts)
+
+        if lat_f is None or lon_f is None:
+            continue
+
+        count = int(p_row.get('user_count') or 0) if p_row else len(u_set)
+        count = max(count, len(u_set), 1)
+
+        lats.append(lat_f)
+        lons.append(lon_f)
+        min_lats.append(float(p_row['min_lat']) if (p_row and p_row.get('min_lat') is not None) else lat_f)
+        max_lats.append(float(p_row['max_lat']) if (p_row and p_row.get('max_lat') is not None) else lat_f)
+        min_lons.append(float(p_row['min_lon']) if (p_row and p_row.get('min_lon') is not None) else lon_f)
+        max_lons.append(float(p_row['max_lon']) if (p_row and p_row.get('max_lon') is not None) else lon_f)
+
+        markers.append({
+            'lat': lat_f,
+            'lon': lon_f,
+            'color': get_marker_color(count),
+            'scale': get_marker_scale(count),
+            'title': f"Postal {pc.upper()} ({count} users)",
+            'user_count': count,
+            'keys': {
+                'country_code': cc,
+                'postal_code': pc,
+            },
+        })
+
+    markers.sort(key=lambda m: m['user_count'], reverse=True)
+    markers = markers[:MAX_RENDER_MARKERS]
+
+    if lats:
+        min_la, max_la = min(min_lats), max(max_lats)
+        min_lo, max_lo = min(min_lons), max(max_lons)
+        center_lat = (min_la + max_la) / 2.0
+        center_lon = (min_lo + max_lo) / 2.0
+        zoom = _compute_zoom_from_bbox(min_la, max_la, min_lo, max_lo, default_zoom=11)
+    else:
+        city_rows = list(
+            app_tables.map_city_summary.search(
+                country_code=cc, state=st, city=q.ilike(city_pattern)
+            )
+        )
+        if city_rows and city_rows[0].get('center_lat') is not None:
+            center_lat = float(city_rows[0]['center_lat'])
+            center_lon = float(city_rows[0]['center_lon'])
+            zoom = 11
+        else:
+            center_lat, center_lon, zoom = 39.5, -98.35, 11
+            try:
+                loc = geolocator.geocode({"city": ct, "state": st, "country": cc.lower()}, timeout=10)
+                if loc:
+                    center_lat, center_lon = float(loc.latitude), float(loc.longitude)
+            except Exception:
+                pass
+
+    return {
+        'focus': 'city',
+        'center': {'lat': center_lat, 'lon': center_lon},
+        'zoom': zoom,
+        'markers': markers,
+    }

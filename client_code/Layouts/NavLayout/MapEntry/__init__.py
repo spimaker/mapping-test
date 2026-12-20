@@ -1,7 +1,7 @@
 from ._anvil_designer import MapEntryTemplate
 import anvil.server
 import anvil.js
-from anvil import alert
+from anvil import ColumnPanel, DropDown, Label, Notification, alert
 import math
 import re
 from ....AuthVisibilityService import auth_visibility
@@ -12,6 +12,7 @@ class MapEntry(MapEntryTemplate):
   def __init__(self, **properties):
     self.init_components(**properties)
     self.last_saved_record_id = None
+    self._existing_record_prompt_shown = False
     self._refresh_lock = False
     self._loading_map = False
     self._initial_centered = False
@@ -24,6 +25,7 @@ class MapEntry(MapEntryTemplate):
     self._last_zoom_level = None
     self._radius_selected = False
     self._user_postal_marker_data = None
+    self._suppress_viewport_refresh_until = 0.0
 
     self.use_test_table = True
 
@@ -56,6 +58,9 @@ class MapEntry(MapEntryTemplate):
       self.Fullscreen_button.set_event_handler(
           "click", self.full_screen_map_button_click
       )
+
+    if hasattr(self, "Search_Button") and self.Search_Button is not None:
+      self.Search_Button.set_event_handler("click", self.search_button_click)
 
     try:
       self.Country_Code_Value.items = anvil.server.call("get_country_list")
@@ -96,6 +101,48 @@ class MapEntry(MapEntryTemplate):
       user_name = anvil.server.call("get_authenticated_user_name")
       if user_name:
         self.User_Name_Value.text = user_name
+        if not getattr(self, "_existing_record_prompt_shown", False):
+          self._existing_record_prompt_shown = True
+          existing = anvil.server.call(
+              "check_existing_map_item",
+              use_test_table=self.use_test_table,
+          )
+          if existing:
+            try:
+              anvil.js.get_dom_node(self.User_Name_Value).blur()
+            except Exception:
+              pass
+            table_label = "MapItems_Test" if self.use_test_table else "MapItems"
+            existing_addr = (
+                existing.get("formatted_address")
+                or ", ".join(
+                    p
+                    for p in (
+                        existing.get("address_1"),
+                        existing.get("city"),
+                        existing.get("state"),
+                        existing.get("postal_code"),
+                    )
+                    if p
+                )
+                or "Existing location"
+            )
+            self._last_auth_prompt_ts = anvil.js.window.performance.now()
+            choice = alert(
+                content=(
+                    f"You already have an address in {table_label}:\n"
+                    f"{existing_addr}\n\n"
+                    "Would you like to keep it or change it?"
+                ),
+                title="Existing Address Found",
+                buttons=[
+                    ("Keep Existing", "keep"),
+                    ("Change Address", "change"),
+                ],
+            )
+            self._last_auth_prompt_ts = anvil.js.window.performance.now()
+            if choice == "keep":
+              self.clear_button_click()
       else:
         try:
           anvil.js.get_dom_node(self.User_Name_Value).blur()
@@ -112,6 +159,7 @@ class MapEntry(MapEntryTemplate):
           anvil.open_form("Layouts.NavLayout.Login_register")
     except Exception as e:
       print(f"Error fetching authenticated user_name: {e}")
+      alert(f"Error checking existing record: {e}")
     finally:
       self._checking_user_auth = False
 
@@ -383,6 +431,10 @@ class MapEntry(MapEntryTemplate):
       self._debounce_timeout_id = None
 
   def _on_map_viewport_change(self, evt_name="viewport", **event_args):
+    if anvil.js.window.performance.now() < getattr(
+        self, "_suppress_viewport_refresh_until", 0.0
+    ):
+      return
     if self._refresh_lock or self._loading_map:
       return
     self._clear_debounce_timeout()
@@ -480,25 +532,192 @@ class MapEntry(MapEntryTemplate):
     self.Latitude_Value.text = ""
     self.Longitude_Value.text = ""
     self.Formatted_Address_Value.text = ""
+    self._existing_record_prompt_shown = False
+
+  def _render_blue_search_markers(self, markers):
+    self.map_1.clear()
+    for m in markers[:400]:
+      lat_lng = self.map_1.LatLng(m["lat"], m["lon"])
+      title = m.get("title", "Cluster")
+      cluster_keys = m.get("keys", {})
+      hex_color = m.get("color", "#1E90FF")
+
+      marker_symbol = self.map_1.Symbol(
+          path=self.map_1.SymbolPath.CIRCLE,
+          scale=m.get("scale", 10),
+          fill_color=hex_color,
+          fill_opacity=0.9,
+          stroke_color="#FFFFFF",
+          stroke_weight=2,
+      )
+
+      marker = self.map_1.Marker(
+          position=lat_lng,
+          title=title,
+          icon=marker_symbol,
+          animation=self.map_1.Animation.DROP,
+      )
+
+      def make_click_handler(cluster_title, keys):
+        def marker_click_handler(sender, **event_args):
+          current_page = 1
+          page_size = 100
+          while True:
+            response = anvil.server.call(
+                "get_users_for_cluster",
+                cluster_keys=keys,
+                page=current_page,
+                page_size=page_size,
+                use_test_table=self.use_test_table,
+            )
+            users = response.get("users", ["Unknown User"])
+            total_count = response.get("total_count", 0)
+            current_page = response.get("page", 1)
+            total_pages = response.get("total_pages", 1)
+
+            start_idx = (
+                ((current_page - 1) * page_size) + 1 if total_count > 0 else 0
+            )
+            end_idx = min(current_page * page_size, total_count)
+            formatted_users = "\n".join([f"• {u}" for u in users])
+            page_info = f"Page {current_page} of {total_pages} (Showing {start_idx}-{end_idx} of {total_count})"
+            content = f"{cluster_title}\n\n{page_info}\n\n{formatted_users}"
+
+            buttons = []
+            if current_page > 1:
+              buttons.append(("Previous", "prev"))
+            if current_page < total_pages:
+              buttons.append(("Next", "next"))
+            buttons.append(("Close", None))
+
+            action = alert(
+                content=content,
+                title="Cluster Users",
+                large=True,
+                buttons=buttons,
+            )
+            if action == "next":
+              current_page += 1
+            elif action == "prev":
+              current_page -= 1
+            else:
+              break
+
+        return marker_click_handler
+
+      marker.set_event_handler("click", make_click_handler(title, cluster_keys))
+      self.map_1.add_component(marker)
+
+    self._render_user_postal_marker()
 
   def search_button_click(self, **event_args):
     try:
-      address_query = {
-          "address_1": self.Address1_Value.text,
-          "address_2": self.Address2_Value.text,
-          "city": self.City_Value.selected_value
-          or self.Custom_City_TextBox.text,
-          "state": self.State_Province_Region_Value.selected_value,
-          "country": self.Country_Code_Value.selected_value,
-          "postal_code": self.Postal_Code_Value.text,
-      }
-      result = anvil.server.call("geocode_address", address_query)
-      if result:
-        self.Latitude_Value.text = str(result.get("latitude", ""))
-        self.Longitude_Value.text = str(result.get("longitude", ""))
-        self.Formatted_Address_Value.text = result.get("formatted_address", "")
+      country_items = (
+          self.Country_Code_Value.items
+          if getattr(self.Country_Code_Value, "items", None)
+          else anvil.server.call("get_country_list")
+      )
+
+      panel = ColumnPanel()
+      country_dd = DropDown(items=country_items)
+      state_dd = DropDown(items=[("<Select State>", None)])
+      city_dd = DropDown(items=[("<All Cities in State (Optional)>", None)])
+
+      panel.add_component(Label(text="Country *", bold=True))
+      panel.add_component(country_dd)
+      panel.add_component(Label(text="State / Province / Region *", bold=True))
+      panel.add_component(state_dd)
+      panel.add_component(
+          Label(
+              text="City (Optional — leave blank for all cities in state)",
+              bold=True,
+          )
+      )
+      panel.add_component(city_dd)
+
+      def on_country_change(**e):
+        cc = country_dd.selected_value
+        state_dd.items = [("<Select State>", None)]
+        state_dd.selected_value = None
+        city_dd.items = [("<All Cities in State (Optional)>", None)]
+        city_dd.selected_value = None
+        if cc:
+          state_dd.items = anvil.server.call("get_states_for_country", cc)
+
+      def on_state_change(**e):
+        cc = country_dd.selected_value
+        st = state_dd.selected_value
+        city_dd.items = [("<All Cities in State (Optional)>", None)]
+        city_dd.selected_value = None
+        if cc and st:
+          raw_cities = anvil.server.call("get_cities_for_state", cc, st) or []
+          clean_cities = [("<All Cities in State (Optional)>", None)]
+          for label, val in raw_cities:
+            if val is not None and val != "MANUAL_ENTRY":
+              clean_cities.append((label, val))
+          city_dd.items = clean_cities
+
+      country_dd.set_event_handler("change", on_country_change)
+      state_dd.set_event_handler("change", on_state_change)
+
+      while True:
+        action = alert(
+            content=panel,
+            title="Search Map Location",
+            buttons=[("Search", "search"), ("Cancel", None)],
+            large=False,
+        )
+        if action != "search":
+          return
+
+        sel_country = country_dd.selected_value
+        sel_state = state_dd.selected_value
+        sel_city = city_dd.selected_value
+
+        if not sel_country or not sel_state:
+          alert(
+              "Please select both a Country and a State.",
+              title="Missing Selection",
+          )
+          continue
+        break
+
+      res = anvil.server.call(
+          "search_map_location_markers",
+          country_code=sel_country,
+          state=sel_state,
+          city=sel_city,
+      )
+
+      self._clear_debounce_timeout()
+      self._initial_centered = True
+      self._suppress_viewport_refresh_until = (
+          anvil.js.window.performance.now() + 1800.0
+      )
+
+      if hasattr(self, "Threshold_Label"):
+        self.Threshold_Label.visible = False
+      if hasattr(self, "Threshold_Dropdown"):
+        self.Threshold_Dropdown.visible = False
+      if hasattr(self, "Cluster_Type_Dropdown"):
+        self.Cluster_Type_Dropdown.selected_value = (
+            "Postal Code" if res["focus"] == "city" else "City"
+        )
+
+      center = res["center"]
+      self.map_1.center = self.map_1.LatLng(center["lat"], center["lon"])
+      self.map_1.zoom = res["zoom"]
+      self._last_zoom_level = float(res["zoom"])
+
+      markers = res.get("markers") or []
+      self._render_blue_search_markers(markers)
+
+      if not markers:
+        Notification(
+            "No mapped records found in that location yet.", style="warning"
+        ).show()
     except Exception as e:
-      print(f"Error during search: {e}")
+      alert(f"Error during map search: {e}", title="Search Error")
 
   def full_screen_map_button_click(self, **event_args):
     try:
@@ -1171,7 +1390,16 @@ class MapEntry(MapEntryTemplate):
         table_label = "MapItems_Test" if self.use_test_table else "MapItems"
         existing_addr = (
             existing.get("formatted_address")
-            or existing.get("city")
+            or ", ".join(
+                p
+                for p in (
+                    existing.get("address_1"),
+                    existing.get("city"),
+                    existing.get("state"),
+                    existing.get("postal_code"),
+                )
+                if p
+            )
             or "Existing location"
         )
         choice = alert(
