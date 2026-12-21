@@ -19,6 +19,7 @@ class MapEntry(MapEntryTemplate):
     self._last_viewport_sig = None
     self._debounce_timeout_id = None
     self._debounce_callback = self._run_debounced_refresh
+    self._zoom_refresh_callback = self._run_zoom_refresh
     self._js_gmap = None
     self._radial_prompt_shown = False
     self._last_radial_zoom = None
@@ -447,6 +448,68 @@ class MapEntry(MapEntryTemplate):
     self._refresh_lock = False
     self._loading_map = False
     self._refresh_current_cluster_mode(force=False)
+
+  def _run_zoom_refresh(self):
+    self._refresh_lock = False
+    self._loading_map = False
+    self._refresh_current_cluster_mode(force=True)
+
+  def _zoom_into_cluster(self, lat, lon, keys):
+    cur_mode = (
+        self.Cluster_Type_Dropdown.selected_value
+        if hasattr(self, "Cluster_Type_Dropdown")
+        else "Country"
+    )
+    mode_lower = str(cur_mode or "").strip().lower()
+
+    cur_zoom, _ = self._get_current_zoom_and_bounds()
+    try:
+      z = (
+          float(cur_zoom)
+          if cur_zoom is not None
+          else float(self._last_zoom_level or 4.0)
+      )
+    except (TypeError, ValueError):
+      z = 4.0
+
+    # Advance cluster mode if on a macro tier, or step to the next zoom tier
+    if mode_lower == "region":
+      next_mode = "Country"
+      target_zoom = max(4, int(round(z)) + 1)
+    elif mode_lower == "country":
+      next_mode = "State"
+      target_zoom = max(5, int(round(z)) + 2)
+    elif mode_lower == "state":
+      next_mode = "City"
+      target_zoom = max(7, int(round(z)) + 2)
+    else:
+      next_mode = cur_mode
+      if z <= 5:
+        target_zoom = 7
+      elif z <= 7:
+        target_zoom = 9
+      elif z <= 9:
+        target_zoom = 11
+      elif z <= 11:
+        target_zoom = 12
+      else:
+        target_zoom = min(15, int(round(z)) + 2)
+
+    self._clear_debounce_timeout()
+    if hasattr(self, "Cluster_Type_Dropdown") and next_mode != cur_mode:
+      self.Cluster_Type_Dropdown.selected_value = next_mode
+
+    self._initial_centered = True
+    self._last_zoom_level = float(target_zoom)
+    self._last_viewport_sig = None
+    self._suppress_viewport_refresh_until = (
+        anvil.js.window.performance.now() + 600.0
+    )
+
+    self.map_1.center = self.map_1.LatLng(lat, lon)
+    self.map_1.zoom = target_zoom
+
+    anvil.js.window.setTimeout(self._zoom_refresh_callback, 200)
 
   def _refresh_current_cluster_mode(self, force=True):
     cluster_val = (
@@ -1056,14 +1119,14 @@ class MapEntry(MapEntryTemplate):
             animation=self.map_1.Animation.DROP,
         )
 
-        def make_click_handler(cluster_title, keys, radial_users):
+        def make_click_handler(cluster_title, keys, radial_users, c_lat, c_lon):
           def marker_click_handler(sender, **event_args):
             if radial_users is not None:
               self._show_paginated_user_alert(cluster_title, radial_users)
               return
 
             if not keys.get("city") and not keys.get("postal_code"):
-              alert(
+              action = alert(
                   content=(
                       f"{cluster_title}\n\nRegional, country, and state clusters"
                       " contain too many records to list individually.\n\nPlease"
@@ -1071,8 +1134,14 @@ class MapEntry(MapEntryTemplate):
                       " lists."
                   ),
                   title="Cluster Overview",
+                  buttons=[
+                      ("OK", "ok"),
+                      ("Zoom into this area", "zoom"),
+                  ],
                   large=False,
               )
+              if action == "zoom":
+                self._zoom_into_cluster(c_lat, c_lon, keys)
               return
 
             current_page = 1
@@ -1088,13 +1157,19 @@ class MapEntry(MapEntryTemplate):
               )
 
               if response.get("restricted"):
-                alert(
+                action = alert(
                     content=(
                         "Please zoom in to the City or Postal Code level to view"
                         " user lists."
                     ),
                     title="Cluster Overview",
+                    buttons=[
+                        ("OK", "ok"),
+                        ("Zoom into this area", "zoom"),
+                    ],
                 )
+                if action == "zoom":
+                  self._zoom_into_cluster(c_lat, c_lon, keys)
                 break
 
               users = response.get("users", ["Unknown User"])
@@ -1136,7 +1211,10 @@ class MapEntry(MapEntryTemplate):
           return marker_click_handler
 
         marker.set_event_handler(
-            "click", make_click_handler(title, cluster_keys, cluster_users)
+            "click",
+            make_click_handler(
+                title, cluster_keys, cluster_users, m["lat"], m["lon"]
+            ),
         )
         self.map_1.add_component(marker)
 
