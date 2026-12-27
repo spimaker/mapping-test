@@ -24,6 +24,7 @@ class MapEntry(MapEntryTemplate):
     self._radial_prompt_shown = False
     self._last_radial_zoom = None
     self._last_zoom_level = None
+    self._zoom_in_alert_count = 0
     self._radius_selected = False
     self._user_postal_marker_data = None
     self._suppress_viewport_refresh_until = 0.0
@@ -772,13 +773,16 @@ class MapEntry(MapEntryTemplate):
       self.map_1.zoom = res["zoom"]
       self._last_zoom_level = float(res["zoom"])
 
-      markers = res.get("markers") or []
-      self._render_blue_search_markers(markers)
-
-      if not markers:
-        Notification(
-            "No mapped records found in that location yet.", style="warning"
-        ).show()
+      if res["focus"] == "state":
+        self._last_viewport_sig = None
+        anvil.js.window.setTimeout(self._zoom_refresh_callback, 200)
+      else:
+        markers = res.get("markers") or []
+        self._render_blue_search_markers(markers)
+        if not markers:
+          Notification(
+              "No mapped records found in that location yet.", style="warning"
+          ).show()
     except Exception as e:
       alert(f"Error during map search: {e}", title="Search Error")
 
@@ -1235,13 +1239,15 @@ class MapEntry(MapEntryTemplate):
             "postal code",
             "postal",
         }:
-          alert(
-              content=(
-                  "Center the map on your area of interest and zoom in closer."
-              ),
-              title="Zoom In to View Clusters",
-              large=False,
-          )
+          self._zoom_in_alert_count = getattr(self, "_zoom_in_alert_count", 0) + 1
+          if self._zoom_in_alert_count == 1 or self._zoom_in_alert_count % 4 == 0:
+            alert(
+                content=(
+                    "Center the map on your area of interest and zoom in closer."
+                ),
+                title="Zoom In to View Clusters",
+                large=False,
+            )
     finally:
       self._refresh_lock = False
       self._loading_map = False

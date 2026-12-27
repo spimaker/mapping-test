@@ -1,7 +1,7 @@
 <anvil-form layout="Mapping_Test.Layouts.NavLayout">
   <anvil-block slot="content">
     <anvil-component type="ColumnPanel" name="column_panel_1" prop:role="card" designer:placeholder="Add components here">
-      <anvil-component type="GridPanel" name="grid_panel_1">
+      <anvil-component type="GridPanel" name="grid_panel_1" prop:border="2px solid #1E90FF">
         <anvil-component type="Label" name="User_Name_Label" prop:text=" * User Name" prop:align="right" container:row="HIEZTO" container:width_xs="4" container:col_xs="0"></anvil-component>
         <anvil-component type="TextBox" name="User_Name_Value" container:row="HIEZTO" container:width_xs="5" container:col_xs="4"></anvil-component>
         <anvil-component type="Label" name="Country_Code_Label" prop:text="* Country Code" prop:align="right" container:row="LYAQAI" container:width_xs="4" container:col_xs="0"></anvil-component>
@@ -26,9 +26,10 @@
         <anvil-component type="Label" name="Formatter_Address_Label" prop:text="Formatted Address" prop:align="right" prop:visible="false" container:row="JNQNKV" container:width_xs="4" container:col_xs="0"></anvil-component>
         <anvil-component type="TextBox" name="Formatted_Address_Value" prop:visible="false" container:row="JNQNKV" container:width_xs="5" container:col_xs="4"></anvil-component>
         <anvil-component type="Button" name="Save_Button" prop:text="Save &amp; Map" on:click="self.save_button_click" container:row="PILLBE" container:width_xs="3" container:col_xs="0"></anvil-component>
-        <anvil-component type="Button" name="Search_Button" prop:text="Search" prop:visible="true" container:row="PILLBE" container:width_xs="4" container:col_xs="3"></anvil-component>
         <anvil-component type="Button" name="Clear_Button" prop:text="Clear Fields" on:click="self.clear_button_click" container:row="PILLBE" container:width_xs="4" container:col_xs="8"></anvil-component>
       </anvil-component>
+      <anvil-component type="TextBox" name="text_box_1" prop:text="" container:grid_position="UUTCUI,WRCVJJ"></anvil-component>
+      <anvil-component type="TextArea" name="text_area_2" prop:text="To zoom in to see users in a specific area, first select either City, Postal Code or Miles/Kilometers and a radius in the Cluster Type window below. Then center on the area you want to see and zoom in until the blue dots turn purple. You can see the users who have joined the map when you click on any purple dot." prop:height="30.550969219733815" container:grid_position="AEBNUB,OKPQMD"></anvil-component>
       <anvil-component type="GridPanel" name="grid_panel_2" container:grid_position="VXRTWK,FTNTVD">
         <anvil-component type="Label" name="Cluster_Type_Label" prop:text="Cluster Type
 " prop:align="right" container:row="LWTTVO" container:width_xs="3" container:col_xs="0"></anvil-component>
@@ -39,12 +40,15 @@
       </anvil-component>
       <anvil-component type="Label" name="label_2" prop:align="center" prop:bold="true" prop:text="Legend" container:grid_position="WQDRVW,MKSORP"></anvil-component>
       <anvil-component type="RepeatingPanel" name="repeating_panel_1" prop:item_template="Mapping_Test.Layouts.NavLayout.MapEntry.LegendRow" container:grid_position="YPSTZZ,OXOPMU"></anvil-component>
-      <anvil-component type="TextArea" name="text_area_1" prop:text="To zoom in to see users in a specific area, first select either City, Postal Code or Miles/Kilometers and a radius
+      <anvil-component type="TextArea" name="text_area_1" prop:text="
+
+To search for a specific Country &amp; State (and optionally) City click the Search button below  and select the Country &amp; State (and optionally) City in the popup search window
 
 Center the map where you want to zoom into and press the + in the lower right corner to zooom. As you continue to center and zoom into the map, the map marker dots will divide and get smaller, representing smaller areas of the map. Once the zoom level resolves to where users can be listed at the city or postal code levels, the dot will change color from blue to purple. Clicking on the dot at that time will reveal a list of users in that geographic area" prop:height="253.57391357421875" container:grid_position="SDHYAI,PYCPQK"></anvil-component>
       <anvil-component type="GridPanel" name="grid_panel_3" container:grid_position="FKZHYJ,ICNDKH">
-        <anvil-component type="Button" name="Map_my_location" prop:text="Map My Location" prop:visible="false" on:click="self.map_my_location_click" container:row="ILGUOZ" container:width_xs="5" container:col_xs="0"></anvil-component>
-        <anvil-component type="Button" name="fullscreen_button" prop:text="Full Screen Map" on:click="self.full_screen_map_button_click" container:row="ILGUOZ" container:width_xs="5" container:col_xs="7"></anvil-component>
+        <anvil-component type="Button" name="Map_my_location" prop:text="Map My Location" prop:visible="false" on:click="self.map_my_location_click" container:row="ILGUOZ" container:width_xs="4" container:col_xs="1"></anvil-component>
+        <anvil-component type="Button" name="Search_Button" prop:text="Search" prop:visible="true" container:row="ILGUOZ" container:width_xs="2" container:col_xs="5"></anvil-component>
+        <anvil-component type="Button" name="fullscreen_button" prop:text="Full Screen Map" on:click="self.full_screen_map_button_click" container:row="ILGUOZ" container:width_xs="3" container:col_xs="7"></anvil-component>
       </anvil-component>
       <anvil-component type="GoogleMap" name="map_1" prop:height="530.07470703125" container:grid_position="XFSJRJ,HMHCHW"></anvil-component>
     </anvil-component>
