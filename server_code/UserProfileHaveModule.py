@@ -45,7 +45,8 @@ def get_have_done_answers():
     decrypted = crypto_service.decrypt_row(
         "user_profile_have", row, user_or_id=user_hash, allow_plaintext_legacy=True
     )
-    answers[decrypted["question"]] = decrypted["answer"]
+    if decrypted.get("question") is not None:
+          answers[str(int(decrypted["question"]))] = decrypted["answer"]
   return answers
 
 

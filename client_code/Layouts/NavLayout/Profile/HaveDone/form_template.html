@@ -7,11 +7,21 @@
       <anvil-component type="RichText" name="about_rich_text" prop:format="markdown" prop:content="### Naturist Activities
 
 Below you will find a list of a diverse variety of activities that you can do naked. There are three selections in front of each activity:
-     Yes - Yes I have done this
-     No - No I have not done this but I would like to 
-     Won't - No I have not done this and I won't want to "></anvil-component>
+
+* **Yes** - Yes I have done this
+* **No** - No I have not done this but I would like to
+* **Won't** - No I have not done this and I won't want to
+
+Note: If you complete this survey the results will be anonymously added to a compilation of survey results but these results will still be private.
+
+You can select Public or Friends Only to make the results viewable by the public or by your friends."></anvil-component>
     </anvil-component>
     <anvil-component type="RepeatingPanel" name="repeating_panel_1" prop:item_template="Mapping_Test.Layouts.NavLayout.Profile.HaveDone.QuestionRowTemplate"></anvil-component>
-    <anvil-component type="Button" name="save_button" prop:text="Save" on:click="self.save_button_click"></anvil-component>
+    <anvil-component type="ColumnPanel" name="visibility_row" prop:col_widths='"{\"VPRIV1\":5,\"VPUBL2\":5,\"VFRND3\":10,\"VSAVE4\":40}"'>
+      <anvil-component type="RadioButton" name="rb_private" prop:text="Private" prop:value="private" prop:group_name="visibility_group" prop:selected="true" prop:spacing='{"margin":["0",null,"0",null],"padding":[null,null,"0",null]}' container:grid_position="VROW01,VPRIV1"></anvil-component>
+      <anvil-component type="RadioButton" name="rb_public" prop:text="Public" prop:value="public" prop:group_name="visibility_group" prop:spacing='{"margin":["0",null,"0",null],"padding":[null,null,"0",null]}' container:grid_position="VROW01,VPUBL2"></anvil-component>
+      <anvil-component type="RadioButton" name="rb_friends" prop:text="Friends Only" prop:value="friends" prop:group_name="visibility_group" prop:spacing='{"margin":["0",null,"0",null],"padding":[null,null,"0",null]}' container:grid_position="VROW01,VFRND3"></anvil-component>
+      <anvil-component type="Button" name="save_button" prop:text="Save" prop:align="left" on:click="self.save_button_click" container:grid_position="VROW01,VSAVE4"></anvil-component>
+    </anvil-component>
   </anvil-block>
 </anvil-form>

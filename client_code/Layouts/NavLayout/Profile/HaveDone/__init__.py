@@ -117,7 +117,7 @@ class HaveDone(HaveDoneTemplate):
       {
         "question": q["question"],
         "text": q["text"],
-        "answer": saved_answers.get(q["question"]),
+        "answer": saved_answers.get(str(q["question"])),
       }
       for q in QUESTIONS
     ]
