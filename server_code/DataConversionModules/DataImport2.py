@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import anvil.email
 import anvil.users
@@ -6,6 +7,7 @@ import anvil.tables as tables
 from anvil.tables import app_tables
 
 @anvil.server.callable
+@require_admin_or_password
 def seed_test_data2():
   csv_data = """id,user_name,address_1,address_2,city,state,postal_code,country_code,latitude,longitude,formatted_address
 ID001,User 1,Avenida Central,Calle 4,San José,San José,10101,CR,9.9333,-84.0833,"Avenida Central, Calle 4, San José, Costa Rica"

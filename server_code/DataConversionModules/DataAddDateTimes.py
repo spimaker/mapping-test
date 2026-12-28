@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import random
 from datetime import datetime, timedelta
@@ -5,6 +6,7 @@ import anvil.server
 from anvil.tables import app_tables
 
 @anvil.server.callable
+@require_admin_or_password
 def populate_random_dates():
   count = 0
   for row in app_tables.mapitems.search():

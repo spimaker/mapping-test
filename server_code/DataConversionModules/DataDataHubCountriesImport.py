@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import csv
 import io
@@ -9,6 +10,7 @@ import requests
 
 
 @anvil.server.callable
+@require_admin_or_password
 def populate_datahub_countries():
   # DataHub standard ISO country list CSV endpoint
   url = "https://datahub.io/core/country-list/r/data.csv"

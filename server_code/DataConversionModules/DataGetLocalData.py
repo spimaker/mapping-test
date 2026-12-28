@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import datetime
 import random
@@ -68,6 +69,7 @@ def clean_postal_code(country_code, pcode):
 # STEP 1: Clear All Target Tables
 # ---------------------------------------------------------
 @anvil.server.callable
+@require_admin_or_password
 def clear_all_target_tables():
     """Clears all specified tables completely with console updates."""
     tables_to_clear = [
@@ -419,6 +421,7 @@ def run_full_data_generation_pipeline(clear_tables=True, **kwargs):
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_data_generation_task(clear_tables=True, **kwargs):
     print(f"Launching targeted background task (Clear: {clear_tables})...")
     task = anvil.server.launch_background_task(

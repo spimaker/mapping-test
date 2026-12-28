@@ -1,9 +1,11 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import anvil.server
 import anvil.tables as tables
 from anvil.tables import app_tables
 
 @anvil.server.callable
+@require_admin_or_password
 def delete_all_map_data():
     """Deletes every row from both the MapItems and ManualCity data tables."""
     try:

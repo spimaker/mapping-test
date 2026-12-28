@@ -257,6 +257,7 @@ def rebuild_scorecard_rollups():
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_scorecard_rollup(force=True):
     started = trigger_rollup_if_needed(force=force)
     return {"started": started}

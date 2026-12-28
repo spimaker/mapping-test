@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import json
 import anvil.secrets
 import anvil.server
@@ -9,6 +10,7 @@ KEY_NAME = "encryption_key"
 
 
 @anvil.server.callable
+@require_admin_or_password
 def encrypt_and_save(user, unencrypted_value):
   if not user:
     raise ValueError("User cannot be empty.")
@@ -39,6 +41,7 @@ def encrypt_and_save(user, unencrypted_value):
 
 
 @anvil.server.callable
+@require_admin_or_password
 def decrypt_and_save(user, encrypted_value, row_id=None):
   if not user:
     raise ValueError("User cannot be empty.")

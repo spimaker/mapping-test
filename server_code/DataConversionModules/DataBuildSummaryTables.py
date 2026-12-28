@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import anvil.server
 import anvil.tables as tables
@@ -7,6 +8,7 @@ import pycountry
 import time
 
 @anvil.server.callable
+@require_admin_or_password
 def populate_all_map_summaries(use_test_table=True):
     """
     Reads all records from MapItems_Test (or MapItems) and populates 
@@ -232,6 +234,7 @@ def copy_all_mapitems_task():
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_copy_entire_task():
     """Client callable to kick off the background task."""
     task = anvil.server.launch_background_task("copy_all_mapitems_task")

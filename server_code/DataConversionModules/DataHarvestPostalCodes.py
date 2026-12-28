@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import csv
 import io
@@ -364,6 +365,7 @@ def _process_candidate_item(item, default_country, default_state, state_bbox=Non
 
 
 @anvil.server.callable
+@require_admin_or_password
 def stage_single_csv_line(csv_line):
   """Append a single raw CSV line into Postal_code_stage.csv."""
   line = (csv_line or "").strip()
@@ -374,6 +376,7 @@ def stage_single_csv_line(csv_line):
 
 
 @anvil.server.callable
+@require_admin_or_password
 def test_single_csv_line(csv_line, country_code="US", state_code="AL", save_to_table=True):
   """Test one CSV line immediately (e.g., 'US,35203,Birmingham,AL' or '35203,Birmingham')."""
   item = parse_csv_line_candidate(csv_line, default_country=country_code, default_state=state_code)
@@ -435,6 +438,7 @@ def harvest_first_state_test_task(country_code="US", state_code="AL"):
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_first_state_test(country_code="US", state_code="AL"):
   """Client callable to launch the single-state test background task (defaults to US - AL)."""
   return anvil.server.launch_background_task(
@@ -445,10 +449,12 @@ def start_first_state_test(country_code="US", state_code="AL"):
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_north_america_datahub_audit():
   return start_first_state_test("US", "AL")
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_full_north_america_harvest():
   return start_first_state_test("US", "AL")

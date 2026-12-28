@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 from datetime import datetime, timedelta
 import itertools
@@ -762,6 +763,7 @@ def harvest_geonames_postal_test(
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_geonames_harvest_test(
     limit_records=None,
     skip_first_us=0,
@@ -789,6 +791,7 @@ def start_geonames_harvest_test(
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_individual_harvest(
     limit_records=None,
     skip_first_us=0,
@@ -860,5 +863,6 @@ def delete_ca_short_codes_task(report_every_n=500, pause_every_n=250, pause_seco
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_delete_ca_short_codes():
   return anvil.server.launch_background_task("delete_ca_short_codes_task")

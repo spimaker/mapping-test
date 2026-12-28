@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import anvil.server
 import anvil.tables as tables
@@ -75,6 +76,7 @@ def _background_populate_lookup(use_test_table):
     print(f"Backfill complete! Successfully processed {updated_count} records.")
 
 @anvil.server.callable
+@require_admin_or_password
 def populate_map_user_lookup(use_test_table=True):
     """
     Launches the backfill as an asynchronous background task.

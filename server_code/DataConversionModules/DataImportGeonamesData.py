@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import csv
 import io
@@ -10,6 +11,7 @@ EXPECTED_FILENAME = "CA_Postal.txt"
 
 
 @anvil.server.callable
+@require_admin_or_password
 def ping_import_test():
   """Quick health check to verify server calls reach DataImportGeonamesData."""
   print(
@@ -217,6 +219,7 @@ def import_geonames_file_bg(
 
 
 @anvil.server.callable
+@require_admin_or_password
 def import_geonames_file(
     file,
     start_row=0,

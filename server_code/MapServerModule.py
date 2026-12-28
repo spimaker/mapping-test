@@ -1,3 +1,4 @@
+from .MapUserModule import require_admin_or_password
 import anvil.secrets
 import datetime
 import math
@@ -1356,6 +1357,7 @@ def randomize_mapitem_dates_task():
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_randomize_mapitem_dates():
     task = anvil.server.launch_background_task('randomize_mapitem_dates_task')
     return f"Started date randomization & scorecard rollup task (Task ID: {task.get_id()})."

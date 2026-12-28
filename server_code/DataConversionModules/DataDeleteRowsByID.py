@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import anvil.email
 import anvil.users
@@ -7,6 +8,7 @@ from anvil.tables import app_tables
 import anvil.server
 
 @anvil.server.callable
+@require_admin_or_password
 def delete_id_range():
   count = 0
   # Search all rows in mapitems

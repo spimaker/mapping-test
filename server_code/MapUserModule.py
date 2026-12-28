@@ -1,6 +1,9 @@
 from datetime import datetime, timedelta, timezone
+import functools
+import hmac
 import random
 import re
+import time
 import anvil.email
 import anvil.secrets
 import anvil.server
@@ -8,6 +11,15 @@ import anvil.tables as tables
 from anvil.tables import app_tables, query as q
 import anvil.users
 from . import crypto_service
+
+
+ROLE_LEVELS = {
+    "user": 1,
+    "superuser": 2,
+    "moderator": 3,
+    "admin": 4,
+}
+ADMIN_SESSION_TTL_SECONDS = 7200  # 2 hours
 
 
 def is_valid_email(email):
@@ -415,6 +427,121 @@ def get_authenticated_user_row():
   if email:
     return _find_user_by_email(email)
   return anvil.users.get_user()
+
+
+def get_user_role(user_row=None):
+  """Returns lowercase role ('user', 'superuser', 'moderator', 'admin') or None if not logged in."""
+  row = user_row if user_row is not None else get_authenticated_user_row()
+  if row is None or _safe_get(row, "enabled") is False:
+    return None
+  role = str(_safe_get(row, "role") or "user").strip().lower()
+  return role if role in ROLE_LEVELS else "user"
+
+
+@anvil.server.callable
+def get_authenticated_user_role():
+  """Returns the logged-in user's role, or None if not logged in."""
+  return get_user_role()
+
+
+def is_current_user_admin():
+  return get_user_role() == "admin"
+
+
+@anvil.server.callable
+def clear_admin_authorized():
+  """Clears the session-level admin_password authorization."""
+  for key in ("admin_authorized", "admin_authorized_at"):
+    try:
+      if key in anvil.server.session:
+        del anvil.server.session[key]
+    except Exception:
+      pass
+  return {"authorized": False}
+
+
+@anvil.server.callable
+def unlock_admin_session(password):
+  """Verifies admin_password from App Secrets and sets session['admin_authorized'] = True."""
+  expected = anvil.secrets.get_secret("admin_password")
+  if not expected:
+    return {
+        "authorized": False,
+        "message": "Server secret 'admin_password' is not configured.",
+    }
+
+  entered = "" if password is None else str(password)
+  if hmac.compare_digest(entered.encode("utf-8"), str(expected).encode("utf-8")):
+    anvil.server.session["admin_authorized"] = True
+    anvil.server.session["admin_authorized_at"] = time.time()
+    return {
+        "authorized": True,
+        "message": "Admin tools unlocked for this session.",
+    }
+
+  time.sleep(1.0)
+  return {
+      "authorized": False,
+      "message": "Invalid admin password.",
+  }
+
+
+@anvil.server.callable
+def is_admin_authorized():
+  """Option 1 (Password OR Admin): True if logged in as 'admin' OR admin_password unlocked in session."""
+  if is_current_user_admin():
+    return True
+
+  if anvil.server.session.get("admin_authorized") is True:
+    auth_at = anvil.server.session.get("admin_authorized_at")
+    if ADMIN_SESSION_TTL_SECONDS and auth_at is not None:
+      if (time.time() - float(auth_at)) > ADMIN_SESSION_TTL_SECONDS:
+        clear_admin_authorized()
+        return False
+    return True
+
+  return False
+
+
+def _is_trusted_non_browser_caller():
+  """Allows Server Console, Background Tasks, and Scheduled Tasks without browser session."""
+  remote_caller = getattr(anvil.server.context, "remote_caller", None)
+  if remote_caller is None:
+    return True
+  return bool(getattr(remote_caller, "is_trusted", False))
+
+
+def require_admin_or_password(fn):
+  """Decorator for @anvil.server.callable functions requiring Admin role OR admin_password."""
+  @functools.wraps(fn)
+  def wrapper(*args, **kwargs):
+    if not _is_trusted_non_browser_caller() and not is_admin_authorized():
+      raise anvil.server.PermissionDenied(
+          "Admin login or admin password is required to run this operation."
+      )
+    return fn(*args, **kwargs)
+
+  return wrapper
+
+
+def require_min_role(min_role):
+  """Decorator enforcing minimum role hierarchy ('user' < 'superuser' < 'moderator' < 'admin')."""
+  required_rank = ROLE_LEVELS.get(str(min_role).strip().lower(), 999)
+
+  def decorator(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+      if not _is_trusted_non_browser_caller():
+        role = get_user_role()
+        if ROLE_LEVELS.get(role, 0) < required_rank:
+          raise anvil.server.PermissionDenied(
+              f"Role '{min_role}' or higher is required."
+          )
+      return fn(*args, **kwargs)
+
+    return wrapper
+
+  return decorator
 
 
 @anvil.server.callable

@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import random
 import time
@@ -282,6 +283,7 @@ def get_test_addresses(start_country=None, start_state=None, start_pcode=None):
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_test_address_load(start_country=None, start_state=None, start_pcode=None):
   task = anvil.server.launch_background_task("get_test_addresses", start_country=start_country, start_state=start_state, start_pcode=start_pcode)
   return task

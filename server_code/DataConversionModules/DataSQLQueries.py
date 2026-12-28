@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.secrets
 import ast
 import json
@@ -6,6 +7,7 @@ import anvil.tables as tables
 from anvil.tables import app_tables, query as q
 
 @anvil.server.callable
+@require_admin_or_password
 def execute_raw_sql_query(table_name, sql_query):
     """
     General-purpose query processor. 

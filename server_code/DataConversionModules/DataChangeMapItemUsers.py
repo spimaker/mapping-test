@@ -1,3 +1,4 @@
+from ..MapUserModule import require_admin_or_password
 import anvil.server
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -37,5 +38,6 @@ def update_mapitem_users_task():
 
 
 @anvil.server.callable
+@require_admin_or_password
 def start_update_mapitem_users():
     return anvil.server.launch_background_task("update_mapitem_users_task")
