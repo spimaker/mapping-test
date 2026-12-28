@@ -223,9 +223,26 @@ def _generate_and_send_otp(user, email, expiry_minutes=15):
   }
 
 @anvil.server.callable
-def get_auth_context(
-  return {"is_logged_in": bool, "user_name": user_name, "role": role}
-}:
+def get_auth_context():
+  """Returns login status, decrypted user_name, and role in a single server call."""
+  user_row = get_authenticated_user_row()
+  if user_row is None or _safe_get(user_row, "enabled") is False:
+    return {
+        "is_logged_in": False,
+        "user_name": None,
+        "role": None,
+    }
+
+  raw_name = _safe_get(user_row, "user_name")
+  if raw_name and crypto_service.is_encrypted_value(raw_name):
+    raw_name = crypto_service.decrypt_value("users", "user_name", raw_name)
+  user_name = (raw_name or "").strip().lower() or None
+
+  return {
+      "is_logged_in": True,
+      "user_name": user_name,
+      "role": get_user_role(user_row),
+  }
   
 
 @anvil.server.callable
