@@ -3,13 +3,13 @@ from datetime import date, datetime
 import hashlib
 import hmac
 import json
+import time
 import anvil
 import anvil.secrets
-import anvil.users
-import time
 import anvil.server
 import anvil.tables as tables
 from anvil.tables import app_tables, query as q
+import anvil.users
 
 
 # ==============================================================================
@@ -23,8 +23,8 @@ USER_HASH_PREFIX = "uh_"
 EMAIL_HASH_PREFIX = "emh_"
 CIPHER_PREFIX = "enc_v1:"
 
-# Option A: Users.user_name remains unhashed & unencrypted;
-# all other user-scoped tables store user = hash_user_id(user_name).
+# Users.user_name is encrypted; Users.user_name_hash stores hash_user_id(user_name).
+# All other user-scoped tables store user = hash_user_id(user_name).
 USER_ROW_IDENTIFIER = "user_name"
 CASE_INSENSITIVE_USER_ID = True
 
@@ -61,9 +61,6 @@ ENCRYPTION_POLICY = {
             "last_name",
             "pronouns",
             "nudity_means",
-            "id",
-            "mapitem_id",
-            "demo_survey_id",
             "birth_date",
         ],
     },
@@ -75,9 +72,11 @@ ENCRYPTION_POLICY = {
     "users": {
         "hash_user_column": None,
         "hash_email_column": "email_hash",
+        "hash_username_column": "user_name_hash",
         "bind_to_user": False,
         "encrypted_columns": [
             "email",
+            "user_name",
             "first_name",
             "last_name",
             "mobile_phone",
@@ -89,6 +88,7 @@ ENCRYPTION_POLICY = {
 # ==============================================================================
 # OBJECTIVE 1: USER ID & EMAIL HASHING (HMAC-SHA256)
 # ==============================================================================
+
 
 def _get_pepper_bytes():
   pepper = anvil.secrets.get_secret(PEPPER_SECRET_NAME)
@@ -113,12 +113,16 @@ def extract_raw_user_id(user_or_id):
   if hasattr(user_or_id, "get_id") and callable(user_or_id.get_id):
     if USER_ROW_IDENTIFIER == "user_name":
       raw = user_or_id["user_name"]
+      if is_encrypted_value(raw):
+        raw = decrypt_value("users", "user_name", raw)
       if not raw:
         raise ValueError("User row has no user_name.")
       raw = str(raw).strip()
       return raw.lower() if CASE_INSENSITIVE_USER_ID else raw
     if USER_ROW_IDENTIFIER == "email":
       email = user_or_id["email"]
+      if is_encrypted_value(email):
+        email = decrypt_value("users", "email", email)
       if not email:
         raise ValueError("User row has no email.")
       return str(email).strip().lower()
@@ -136,9 +140,18 @@ def hash_user_id(user_or_id):
   """
   Returns a deterministic, one-way keyed hash of a user identifier.
   Idempotent: if already prefixed with 'uh_', returns it unchanged.
+  If passed a Users row with 'user_name_hash' populated, returns it directly.
   """
   if isinstance(user_or_id, str) and is_hashed_user_id(user_or_id):
     return user_or_id
+
+  if hasattr(user_or_id, "get_id") and callable(user_or_id.get_id):
+    try:
+      existing_hash = user_or_id["user_name_hash"]
+      if is_hashed_user_id(existing_hash):
+        return existing_hash
+    except Exception:
+      pass
 
   raw_id = extract_raw_user_id(user_or_id)
   digest = hmac.new(
@@ -173,7 +186,14 @@ def hash_email(email):
 
 def get_current_user_hash(require_login=True):
   """Convenience helper for Server Modules to get the logged-in user's hash."""
-  user = anvil.users.get_user()
+  user = None
+  try:
+    from . import MapUserModule
+
+    user = MapUserModule.get_authenticated_user_row()
+  except Exception:
+    user = anvil.users.get_user()
+
   if user is None:
     if require_login:
       raise anvil.users.AuthenticationFailed("User must be logged in.")
@@ -184,6 +204,7 @@ def get_current_user_hash(require_login=True):
 # ==============================================================================
 # SERIALIZATION HELPERS (PRESERVES PYTHON & ANVIL TYPES)
 # ==============================================================================
+
 
 def _serialize_value(value):
   if isinstance(value, str):
@@ -240,7 +261,10 @@ def is_encrypted_value(value):
   if isinstance(value, str):
     return value.startswith(CIPHER_PREFIX)
   if isinstance(value, anvil.Media):
-    if value.name == "encrypted.bin" and value.content_type == "application/octet-stream":
+    if (
+        value.name == "encrypted.bin"
+        and value.content_type == "application/octet-stream"
+    ):
       return value.get_bytes().startswith(CIPHER_PREFIX.encode("utf-8"))
   return False
 
@@ -248,6 +272,7 @@ def is_encrypted_value(value):
 # ==============================================================================
 # OBJECTIVE 2: STAND-ALONE ENCRYPTION BY (table_name, column_name)
 # ==============================================================================
+
 
 def _normalize_table_name(table_name):
   if not table_name or not isinstance(table_name, str):
@@ -324,7 +349,7 @@ def decrypt_value(table_name, column_name, encrypted_value, user_or_id=None):
         f"Value for {t_name}.{c_name} is not encrypted with '{CIPHER_PREFIX}'."
     )
 
-  raw_ciphertext = token[len(CIPHER_PREFIX):]
+  raw_ciphertext = token[len(CIPHER_PREFIX) :]
   try:
     envelope_json = anvil.secrets.decrypt_with_key(
         ENCRYPTION_KEY_NAME, raw_ciphertext
@@ -352,6 +377,7 @@ def decrypt_value(table_name, column_name, encrypted_value, user_or_id=None):
 # POLICY-DRIVEN TABLE & ROW HELPERS
 # ==============================================================================
 
+
 def get_table(table_name):
   """Returns the Anvil app_tables object for a registered table."""
   t_name = _normalize_table_name(table_name)
@@ -373,16 +399,28 @@ def _get_policy(table_name):
 def prepare_row_for_save(table_name, data, user_or_id=None):
   """
   Given a dict of column values for table_name:
+  - Normalizes Users.email and Users.user_name to lowercase before hashing/encrypting.
   - Hashes the configured user column (using user_or_id or data[user_col]).
   - Hashes email into hash_email_column (e.g., Users.email_hash) before encrypting email.
+  - Hashes user_name into hash_username_column (e.g., Users.user_name_hash) before encrypting user_name.
   - Encrypts all columns configured in ENCRYPTION_POLICY[table_name]['encrypted_columns'].
   Returns a new dict ready for table.add_row(**prepared) or row.update(**prepared).
   """
   t_name, policy = _get_policy(table_name)
   prepared = dict(data)
 
+  if t_name == "users":
+    for lc_col in ("email", "user_name"):
+      if (
+          lc_col in prepared
+          and prepared[lc_col] is not None
+          and not is_encrypted_value(prepared[lc_col])
+      ):
+        prepared[lc_col] = str(prepared[lc_col]).strip().lower()
+
   user_col = policy.get("hash_user_column")
   email_hash_col = policy.get("hash_email_column")
+  username_hash_col = policy.get("hash_username_column")
   enc_cols = policy.get("encrypted_columns", [])
   user_hash = None
 
@@ -392,15 +430,12 @@ def prepare_row_for_save(table_name, data, user_or_id=None):
       user_hash = hash_user_id(raw_user)
       prepared[user_col] = user_hash
 
-  if email_hash_col and "email" in prepared and prepared["email"] is not None:
-    raw_email = prepared["email"]
-    if not is_encrypted_value(raw_email):
-      prepared[email_hash_col] = hash_email(raw_email)
-
   bind_user = None
   if policy.get("bind_to_user"):
     has_values_to_encrypt = any(
-        col in prepared and prepared[col] is not None and not is_encrypted_value(prepared[col])
+        col in prepared
+        and prepared[col] is not None
+        and not is_encrypted_value(prepared[col])
         for col in enc_cols
     )
     if has_values_to_encrypt and user_hash is None:
@@ -409,6 +444,30 @@ def prepare_row_for_save(table_name, data, user_or_id=None):
           "to bind encrypted columns."
       )
     bind_user = user_hash
+
+  if email_hash_col and "email" in prepared and prepared["email"] is not None:
+    raw_email = prepared["email"]
+    plain_email = (
+        decrypt_value(t_name, "email", raw_email, user_or_id=bind_user)
+        if is_encrypted_value(raw_email)
+        else raw_email
+    )
+    if plain_email is not None and str(plain_email).strip():
+      prepared[email_hash_col] = hash_email(plain_email)
+
+  if (
+      username_hash_col
+      and "user_name" in prepared
+      and prepared["user_name"] is not None
+  ):
+    raw_username = prepared["user_name"]
+    plain_username = (
+        decrypt_value(t_name, "user_name", raw_username, user_or_id=bind_user)
+        if is_encrypted_value(raw_username)
+        else raw_username
+    )
+    if plain_username is not None and str(plain_username).strip():
+      prepared[username_hash_col] = hash_user_id(plain_username)
 
   for col in enc_cols:
     if col in prepared and prepared[col] is not None:
@@ -470,17 +529,38 @@ def encrypt_table_cell(table_name, row_id, column_name, value, user_or_id=None):
   if row is None:
     raise ValueError(f"Row '{row_id}' not found in '{t_name}'.")
 
+  if t_name == "users" and c_name in ("email", "user_name") and value is not None:
+    value = str(value).strip().lower()
+
   bind_user = None
   user_col = policy.get("hash_user_column")
   if policy.get("bind_to_user") and user_col:
     bind_user = user_or_id if user_or_id is not None else row[user_col]
     if bind_user is None and value is not None:
-      raise ValueError(f"Cannot bind encrypted value: '{t_name}.{user_col}' is empty.")
+      raise ValueError(
+          f"Cannot bind encrypted value: '{t_name}.{user_col}' is empty."
+      )
 
   updates = {c_name: encrypt_value(t_name, c_name, value, user_or_id=bind_user)}
+
   email_hash_col = policy.get("hash_email_column")
-  if email_hash_col and c_name == "email" and value is not None:
+  if (
+      email_hash_col
+      and c_name == "email"
+      and value is not None
+      and str(value).strip()
+  ):
     updates[email_hash_col] = hash_email(value)
+
+  username_hash_col = policy.get("hash_username_column")
+  if (
+      username_hash_col
+      and c_name == "user_name"
+      and value is not None
+      and str(value).strip()
+  ):
+    updates[username_hash_col] = hash_user_id(value)
+
   row.update(**updates)
 
 
@@ -512,12 +592,14 @@ def decrypt_table_cell(table_name, row_id, column_name, user_or_id=None):
 # MIGRATION HELPERS (SAFE / IDEMPOTENT)
 # ==============================================================================
 
+
 def migrate_table(table_name, dry_run=True):
   """
   Safely converts existing rows in table_name:
   1. Hashes unhashed values in hash_user_column.
   2. Populates hash_email_column (e.g., Users.email_hash) from email.
-  3. Encrypts unencrypted values in encrypted_columns.
+  3. Populates hash_username_column (e.g., Users.user_name_hash) from user_name.
+  4. Lowercases Users.email / Users.user_name and encrypts unencrypted values.
   Run with dry_run=True first to inspect counts before committing changes.
   """
   t_name, policy = _get_policy(table_name)
@@ -525,6 +607,7 @@ def migrate_table(table_name, dry_run=True):
 
   user_col = policy.get("hash_user_column")
   email_hash_col = policy.get("hash_email_column")
+  username_hash_col = policy.get("hash_username_column")
   enc_cols = policy.get("encrypted_columns", [])
   bind_to_user = policy.get("bind_to_user", False)
 
@@ -535,6 +618,7 @@ def migrate_table(table_name, dry_run=True):
       "rows_updated": 0,
       "users_hashed": 0,
       "emails_hashed": 0,
+      "usernames_hashed": 0,
       "fields_encrypted": 0,
   }
 
@@ -563,14 +647,33 @@ def migrate_table(table_name, dry_run=True):
             if is_encrypted_value(raw_email)
             else raw_email
         )
-        expected_emh = hash_email(plain_email)
-        if row[email_hash_col] != expected_emh:
-          updates[email_hash_col] = expected_emh
-          stats["emails_hashed"] += 1
+        if plain_email is not None and str(plain_email).strip():
+          expected_emh = hash_email(plain_email)
+          if row[email_hash_col] != expected_emh:
+            updates[email_hash_col] = expected_emh
+            stats["emails_hashed"] += 1
+
+    if username_hash_col:
+      raw_username = row["user_name"]
+      if raw_username is not None:
+        plain_username = (
+            decrypt_value(
+                t_name, "user_name", raw_username, user_or_id=bind_user
+            )
+            if is_encrypted_value(raw_username)
+            else raw_username
+        )
+        if plain_username is not None and str(plain_username).strip():
+          expected_uh = hash_user_id(plain_username)
+          if row[username_hash_col] != expected_uh:
+            updates[username_hash_col] = expected_uh
+            stats["usernames_hashed"] += 1
 
     for col in enc_cols:
       val = row[col]
       if val is not None and not is_encrypted_value(val):
+        if t_name == "users" and col in ("email", "user_name"):
+          val = str(val).strip().lower()
         updates[col] = encrypt_value(t_name, col, val, user_or_id=bind_user)
         stats["fields_encrypted"] += 1
 
@@ -610,7 +713,9 @@ def migrate_typed_column_to_text(
     val = row[source_col_name]
     existing_temp = row[temp_text_col_name]
 
-    if val is None or (existing_temp is not None and is_encrypted_value(existing_temp)):
+    if val is None or (
+        existing_temp is not None and is_encrypted_value(existing_temp)
+    ):
       continue
 
     bind_user = None
@@ -625,6 +730,7 @@ def migrate_typed_column_to_text(
       row[temp_text_col_name] = encrypted
 
   return stats
+
 
 @anvil.server.background_task
 def migrate_table_background(
@@ -644,6 +750,7 @@ def migrate_table_background(
 
   user_col = policy.get("hash_user_column")
   email_hash_col = policy.get("hash_email_column")
+  username_hash_col = policy.get("hash_username_column")
   enc_cols = policy.get("encrypted_columns", [])
   bind_to_user = policy.get("bind_to_user", False)
 
@@ -674,6 +781,10 @@ def migrate_table_background(
     for c in ("email", email_hash_col):
       if c not in cols_to_fetch:
         cols_to_fetch.append(c)
+  if username_hash_col:
+    for c in ("user_name", username_hash_col):
+      if c not in cols_to_fetch:
+        cols_to_fetch.append(c)
 
   search_iter = (
       table.search(q.fetch_only(*cols_to_fetch))
@@ -688,6 +799,7 @@ def migrate_table_background(
       "rows_updated": 0,
       "users_hashed": 0,
       "emails_hashed": 0,
+      "usernames_hashed": 0,
       "fields_encrypted": 0,
   }
   anvil.server.task_state.update(stats)
@@ -732,14 +844,33 @@ def migrate_table_background(
             if is_encrypted_value(raw_email)
             else raw_email
         )
-        expected_emh = _fast_hash_email(plain_email)
-        if row[email_hash_col] != expected_emh:
-          updates[email_hash_col] = expected_emh
-          stats["emails_hashed"] += 1
+        if plain_email is not None and str(plain_email).strip():
+          expected_emh = _fast_hash_email(plain_email)
+          if row[email_hash_col] != expected_emh:
+            updates[email_hash_col] = expected_emh
+            stats["emails_hashed"] += 1
+
+    if username_hash_col:
+      raw_username = row["user_name"]
+      if raw_username is not None:
+        plain_username = (
+            decrypt_value(
+                t_name, "user_name", raw_username, user_or_id=bind_user
+            )
+            if is_encrypted_value(raw_username)
+            else raw_username
+        )
+        if plain_username is not None and str(plain_username).strip():
+          expected_uh = _fast_hash_user(plain_username)
+          if row[username_hash_col] != expected_uh:
+            updates[username_hash_col] = expected_uh
+            stats["usernames_hashed"] += 1
 
     for col in enc_cols:
       val = row[col]
       if val is not None and not is_encrypted_value(val):
+        if t_name == "users" and col in ("email", "user_name"):
+          val = str(val).strip().lower()
         updates[col] = encrypt_value(t_name, col, val, user_or_id=bind_user)
         stats["fields_encrypted"] += 1
 
@@ -757,6 +888,7 @@ def migrate_table_background(
           f"[migrate:{t_name}] scanned={stats['rows_scanned']:,}, "
           f"updated={stats['rows_updated']:,}, "
           f"users_hashed={stats['users_hashed']:,}, "
+          f"usernames_hashed={stats['usernames_hashed']:,}, "
           f"fields_encrypted={stats['fields_encrypted']:,} "
           f"({elapsed:.1f}s)",
           flush=True,

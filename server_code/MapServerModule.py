@@ -10,7 +10,7 @@ import pycountry
 from pycountry_convert import country_alpha2_to_continent_code
 from country_state_city import Country, State, City
 from geopy.geocoders import Nominatim
-from .MapUserModule import get_authenticated_user_row
+from .MapUserModule import get_authenticated_user_row, get_authenticated_user_name
 from . import crypto_service
 
 try:
@@ -57,18 +57,42 @@ def _resolve_display_users(raw_user_values):
     if not cleaned or not DISPLAY_USERNAMES_IN_CLUSTER_POPUP:
         return sorted(list(set(cleaned)))
 
-    has_hashes = any(crypto_service.is_hashed_user_id(u) for u in cleaned)
-    if not has_hashes:
+    needed_hashes = [u for u in set(cleaned) if crypto_service.is_hashed_user_id(u)]
+    if not needed_hashes:
         return sorted(list(set(cleaned)))
 
     hash_to_name = {}
     try:
-        for u_row in app_tables.users.search(q.fetch_only('user_name')):
-            uname = (u_row.get('user_name') or '').strip()
-            if uname:
-                hash_to_name[crypto_service.hash_user_id(uname)] = uname
+        for u_row in app_tables.users.search(
+            q.fetch_only('user_name_hash', 'user_name'),
+            user_name_hash=q.any_of(*needed_hashes),
+        ):
+            uh = u_row.get('user_name_hash')
+            uname = u_row.get('user_name')
+            if uname and crypto_service.is_encrypted_value(uname):
+                uname = crypto_service.decrypt_value('users', 'user_name', uname)
+            if uh and uname:
+                hash_to_name[uh] = str(uname).strip().lower()
     except Exception:
         pass
+
+    # Legacy fallback only if any needed hashes belong to rows not yet migrated
+    missing_hashes = set(needed_hashes) - set(hash_to_name.keys())
+    if missing_hashes:
+        try:
+            for u_row in app_tables.users.search(q.fetch_only('user_name')):
+                uname = u_row.get('user_name')
+                if not uname:
+                    continue
+                if crypto_service.is_encrypted_value(uname):
+                    uname = crypto_service.decrypt_value('users', 'user_name', uname)
+                uname_clean = str(uname or '').strip().lower()
+                if uname_clean:
+                    uh = crypto_service.hash_user_id(uname_clean)
+                    if uh in missing_hashes:
+                        hash_to_name[uh] = uname_clean
+        except Exception:
+            pass
 
     resolved = set()
     for val in cleaned:
@@ -812,11 +836,7 @@ def validate_manual_city_entry(
 
 @anvil.server.callable
 def check_existing_map_item(use_test_table=True):
-    auth_user = get_authenticated_user_row()
-    if auth_user is None:
-        return None
-
-    user_name = (auth_user['user_name'] or '').strip().lower()
+    user_name = get_authenticated_user_name()
     if not user_name:
         return None
 
@@ -844,13 +864,14 @@ def check_existing_map_item(use_test_table=True):
         'formatted_address': decrypted.get('formatted_address') or '',
     }
 
+
 @anvil.server.callable
 def save_map_item(item_id, item_data, use_test_table=True):
     auth_user = get_authenticated_user_row()
     if auth_user is None:
         raise anvil.server.PermissionDenied("You must be logged in to save a map item.")
 
-    user_name = (auth_user['user_name'] or '').strip().lower()
+    user_name = get_authenticated_user_name()
     if not user_name:
         raise ValueError("Authenticated user account is missing a valid user_name.")
 
@@ -963,7 +984,6 @@ def save_map_item(item_id, item_data, use_test_table=True):
                 'city': city,
                 'latitude': float(lat) if lat is not None else None,
                 'longitude': float(lon) if lon is not None else None,
-                # Uncomment after adding a 'mapitem_id' (number) column to ManualCity:
                 'mapitems_id': generated_id,
             }
             app_tables.manualcity.add_row(
@@ -1020,7 +1040,8 @@ def save_map_item(item_id, item_data, use_test_table=True):
         lookup_table.add_row(**lookup_data)
 
     return generated_id
-  
+
+
 def update_summary_tier(summary_table, query_dict, lat, lon):
     if not query_dict or any(
         v is None or str(v).strip() == "" for v in query_dict.values()
@@ -1338,6 +1359,7 @@ def randomize_mapitem_dates_task():
 def start_randomize_mapitem_dates():
     task = anvil.server.launch_background_task('randomize_mapitem_dates_task')
     return f"Started date randomization & scorecard rollup task (Task ID: {task.get_id()})."
+
 
 def _compute_zoom_from_bbox(min_lat, max_lat, min_lon, max_lon, default_zoom=6):
     try:

@@ -1,13 +1,12 @@
-import anvil.secrets
 from datetime import datetime, timedelta, timezone
 import random
 import re
 import anvil.email
-import anvil.users
-import anvil.tables as tables
-import anvil.tables.query as q
-from anvil.tables import app_tables
+import anvil.secrets
 import anvil.server
+import anvil.tables as tables
+from anvil.tables import app_tables, query as q
+import anvil.users
 from . import crypto_service
 
 
@@ -75,24 +74,35 @@ def _find_user_by_email(email):
 
 
 def _find_user_by_username(user_name):
-  """Strict lowercase lookup in app_tables.users by user_name (unhashed/unencrypted)."""
+  """Strict lowercase lookup in app_tables.users by user_name_hash (with legacy fallback)."""
   target = (user_name or "").strip().lower()
   if not target:
     return None
+
+  user_hash = crypto_service.hash_user_id(target)
+
+  # 1. Primary lookup via user_name_hash
+  try:
+    row = app_tables.users.get(user_name_hash=user_hash)
+    if row is not None:
+      return row
+  except Exception:
+    pass
+
+  # 2. Legacy fallback for rows not yet migrated to user_name_hash
   try:
     row = app_tables.users.get(user_name=target)
     if row is not None:
       return row
   except Exception:
     pass
-  return next(
-      (
-          row
-          for row in app_tables.users.search()
-          if (row["user_name"] or "").strip().lower() == target
-      ),
-      None,
-  )
+
+  for row in app_tables.users.search():
+    raw_name = row["user_name"]
+    if raw_name and not crypto_service.is_encrypted_value(raw_name):
+      if str(raw_name).strip().lower() == target:
+        return row
+  return None
 
 
 def _find_user_profile_row(user_name):
@@ -126,7 +136,8 @@ def _find_user_profile_row(user_name):
         (
             r
             for r in profile_tbl.search()
-            if str(_safe_get(r, "user") or "").strip().lower() in (user_hash, clean_user)
+            if str(_safe_get(r, "user") or "").strip().lower()
+            in (user_hash, clean_user)
         ),
         None,
     )
@@ -244,6 +255,7 @@ def register_user(
       "first_name": (first_name or "").strip(),
       "last_name": (last_name or "").strip(),
       "mobile_phone": (mobile_phone or "").strip(),
+      "role": "user",
       "confirmed_email": False,
       "enabled": True,
       "signed_up": now_utc,
@@ -384,11 +396,16 @@ def get_authenticated_user():
 
 @anvil.server.callable
 def get_authenticated_user_name():
-  """Returns the logged-in user's strict lowercase user_name from Users table, or None."""
+  """Returns the logged-in user's decrypted strict lowercase user_name from Users table, or None."""
   user_row = get_authenticated_user_row()
   if user_row is None:
     return None
-  user_name = (user_row["user_name"] or "").strip().lower()
+  raw_name = _safe_get(user_row, "user_name")
+  if not raw_name:
+    return None
+  if crypto_service.is_encrypted_value(raw_name):
+    raw_name = crypto_service.decrypt_value("users", "user_name", raw_name)
+  user_name = (raw_name or "").strip().lower()
   return user_name or None
 
 
@@ -402,12 +419,13 @@ def get_authenticated_user_row():
 
 @anvil.server.callable
 def clear_authenticated_user():
-  """Clears custom session login state safely without calling .pop()."""
-  try:
-    if "logged_in_email" in anvil.server.session:
-      del anvil.server.session["logged_in_email"]
-  except Exception:
-    pass
+  """Clears custom session login and admin authorization state safely."""
+  for key in ("logged_in_email", "admin_authorized", "admin_authorized_at"):
+    try:
+      if key in anvil.server.session:
+        del anvil.server.session[key]
+    except Exception:
+      pass
   return {"status": "success", "is_logged_in": False}
 
 
@@ -436,7 +454,8 @@ def _find_row_by_user_name(table, user_name):
           (
               r
               for r in table.search()
-              if str(_safe_get(r, col) or "").strip().lower() in (user_hash, target)
+              if str(_safe_get(r, col) or "").strip().lower()
+              in (user_hash, target)
           ),
           None,
       )
@@ -476,15 +495,7 @@ def _coords_from_postal_summary(postal_code):
 def get_logged_in_user_postal_location(use_test_table=True):
   """Finds user_name from users, locates postal_code in MapItems_Test or Map_user_lookup,
   and resolves coordinates from Map_postal_summary (or MapItems_Test lat/lon)."""
-  user_row = get_authenticated_user_row()
-  if not user_row:
-    return None
-
-  user_name = (
-      _safe_get(user_row, "user_name")
-      or _safe_get(user_row, "username")
-      or ""
-  ).strip().lower()
+  user_name = get_authenticated_user_name()
   if not user_name:
     return None
 
@@ -497,7 +508,10 @@ def get_logged_in_user_postal_location(use_test_table=True):
   items_row = _find_row_by_user_name(_get_table(items_tbl_name), user_name)
   if items_row is not None:
     decrypted_item = crypto_service.decrypt_row(
-        items_tbl_name, items_row, user_or_id=user_hash, allow_plaintext_legacy=True
+        items_tbl_name,
+        items_row,
+        user_or_id=user_hash,
+        allow_plaintext_legacy=True,
     )
     raw_postal = decrypted_item.get("postal_code")
     if raw_postal:
@@ -506,10 +520,15 @@ def get_logged_in_user_postal_location(use_test_table=True):
     lon = decrypted_item.get("longitude")
 
   if not postal_code:
-    lookup_row = _find_row_by_user_name(_get_table("Map_user_lookup"), user_name)
+    lookup_row = _find_row_by_user_name(
+        _get_table("Map_user_lookup"), user_name
+    )
     if lookup_row is not None:
       decrypted_lookup = crypto_service.decrypt_row(
-          "map_user_lookup", lookup_row, user_or_id=user_hash, allow_plaintext_legacy=True
+          "map_user_lookup",
+          lookup_row,
+          user_or_id=user_hash,
+          allow_plaintext_legacy=True,
       )
       raw_postal = decrypted_lookup.get("postal_code")
       if raw_postal:

@@ -921,7 +921,7 @@ db_schema:
       client_hidden: true
       name: signed_up
       type: datetime
-    - admin_ui: {width: 200}
+    - admin_ui: {order: -1, width: 200}
       client_hidden: false
       name: user_name
       type: string
@@ -933,7 +933,7 @@ db_schema:
       client_hidden: false
       name: last_name
       type: string
-    - admin_ui: {width: 200}
+    - admin_ui: {order: 11, width: 200}
       client_hidden: false
       name: mobile_phone
       type: string
@@ -953,13 +953,17 @@ db_schema:
       client_hidden: false
       name: profile_id
       type: number
-    - admin_ui: {width: 200}
+    - admin_ui: {order: 0.5, width: 200}
       client_hidden: false
       name: email_hash
       type: string
     - admin_ui: {order: 17, width: 200}
       client_hidden: false
       name: role
+      type: string
+    - admin_ui: {order: -0.5, width: 200}
+      client_hidden: false
+      name: user_name_hash
       type: string
     indexes: []
     server: full
@@ -980,6 +984,10 @@ scheduled_tasks:
     every: hour
     n: 1
 secrets:
+  admin_password:
+    type: secret
+    value:
+      JPSIUR2CUA72WEAJ: {? '' : C7SLuy3ferbkFYYPAzwbAAc2GqihQjSL6awQd2xBkTNhiBj9eFhMJ6358bOpJ8ktmvowr8fc5GYt4nmgGnbeNq/gzk0m/XR8ukYLC4hBbRkarI8jOdTczxeAXqJnPol8OE0ibFz9vHIlZt43cxCEIcEwjkl/tZvD4T7mbaYxO3LvAVPSqHxo/lr07L7WhgVI811IyzO1wZtbEgg=}
   data_encryption_key:
     type: key
     value:
