@@ -330,6 +330,24 @@ db_schema:
     indexes: []
     server: full
     title: Encrypt_test
+  files:
+    client: none
+    columns:
+    - admin_ui: {order: 0, width: 200}
+      client_hidden: false
+      name: path
+      type: string
+    - admin_ui: {order: 1, width: 200}
+      client_hidden: false
+      name: file
+      type: media
+    - admin_ui: {order: 2, width: 200}
+      client_hidden: false
+      name: file_version
+      type: string
+    indexes: []
+    server: full
+    title: Files
   manualcity:
     client: none
     columns:
@@ -861,6 +879,10 @@ db_schema:
       client_hidden: false
       name: birth_date
       type: string
+    - admin_ui: {order: 13, width: 200}
+      client_hidden: false
+      name: privacy_settings
+      type: simpleObject
     indexes: []
     server: full
     title: User_profile
@@ -1013,5 +1035,8 @@ services:
 - client_config: {}
   server_config: {}
   source: /runtime/services/anvil/secrets.yml
+- client_config: {}
+  server_config: {file_table: files}
+  source: /runtime/services/anvil/files.yml
 startup: {module: Layouts.NavLayout.About, type: form}
 startup_form: null

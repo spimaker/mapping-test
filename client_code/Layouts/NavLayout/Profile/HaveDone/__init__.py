@@ -111,24 +111,33 @@ class HaveDone(HaveDoneTemplate):
   def __init__(self, **properties):
     self.init_components(**properties)
 
-    # Fetch {question_number: answer} from the server
-    saved_answers = anvil.server.call("get_have_done_answers")
+    # Populate dropdown from PrivacyOptions
+    self.drop_down_1.items = PRIVACY_OPTIONS
+
+    # Fetch saved answers + saved visibility from the server
+    data = anvil.server.call("get_have_done_data")
+    saved_answers = data.get("answers", {})
+    saved_vis = data.get("visibility", DEFAULT_PRIVACY)
+    self.drop_down_1.selected_value = (
+        saved_vis if saved_vis in VALID_PRIVACY_VALUES else DEFAULT_PRIVACY
+    )
 
     self.repeating_panel_1.items = [
-      {
-        "question": q["question"],
-        "text": q["text"],
-        "answer": saved_answers.get(str(q["question"])),
-      }
-      for q in QUESTIONS
+        {
+            "question": q["question"],
+            "text": q["text"],
+            "answer": saved_answers.get(str(q["question"])),
+        }
+        for q in QUESTIONS
     ]
 
   def save_button_click(self, **event_args):
     """This method is called when save_button is clicked."""
     payload = [
-      {"question": row["question"], "answer": row["answer"]}
-      for row in self.repeating_panel_1.items
-      if row["answer"] is not None
+        {"question": row["question"], "answer": row["answer"]}
+        for row in self.repeating_panel_1.items
+        if row["answer"] is not None
     ]
-    anvil.server.call("save_have_done_answers", payload)
-    anvil.Notification("Answers saved!").show()
+    visibility = self.drop_down_1.selected_value or DEFAULT_PRIVACY
+    anvil.server.call("save_have_done_answers", payload, visibility)
+    anvil.Notification("Answers and privacy setting saved!").show()
