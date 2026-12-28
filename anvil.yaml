@@ -957,6 +957,10 @@ db_schema:
       client_hidden: false
       name: email_hash
       type: string
+    - admin_ui: {order: 17, width: 200}
+      client_hidden: false
+      name: role
+      type: string
     indexes: []
     server: full
     title: Users
