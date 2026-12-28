@@ -222,6 +222,11 @@ def _generate_and_send_otp(user, email, expiry_minutes=15):
       "message": "Verification code sent to your email!",
   }
 
+@anvil.server.callable
+def get_auth_context(
+  return {"is_logged_in": bool, "user_name": user_name, "role": role}
+}:
+  
 
 @anvil.server.callable
 def register_user(
