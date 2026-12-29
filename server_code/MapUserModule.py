@@ -416,18 +416,19 @@ def verify_email_otp(email, code_entered=None, code=None):
 
 @anvil.server.callable
 def get_authenticated_user():
-  """Returns the authenticated user's normalized email if active, else None."""
-  session_email = anvil.server.session.get("logged_in_email")
-  if not session_email:
+  email = anvil.server.session.get("logged_in_email")
+  if not email:
     return None
 
-  clean_email = str(session_email).strip().lower()
-  user = _find_user_by_email(clean_email)
-  if user is None or user["enabled"] is False:
-    clear_authenticated_user()
+  user = _find_user_by_email(email)
+  if user is None:
     return None
 
-  return clean_email
+  return {
+      "email": user["email"],
+      "user_name": user["user_name"],  # ensure your table column name matches
+      # "avatar": user["avatar"],      # uncomment once you have an avatar Media column
+  }
 
 
 @anvil.server.callable

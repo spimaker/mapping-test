@@ -82,35 +82,62 @@ class NavLayout(NavLayoutTemplate):
       if comp is not None:
         comp.visible = _profile_expanded
 
-  def refresh_avatar(self):
-    if not (
-        hasattr(self, "user_avatar_link")
-        and self.user_avatar_link is not None
-        and hasattr(self, "user_avatar_img")
-        and self.user_avatar_img is not None
-    ):
-      return
+  def _read_user_field(self, user, *keys):
+      if user is None:
+        return None
+      for key in keys:
+        try:
+          val = user.get(key) if isinstance(user, dict) else user[key]
+          if val:
+            return val
+        except (KeyError, AttributeError, TypeError):
+          continue
+      return None
 
-    user = anvil.users.get_user()
-    avatar = None
-    if user is not None:
-      try:
-        avatar = user["avatar"]  # Update 'avatar' if your Users column has a different name
-      except KeyError:
-        avatar = None
+    def refresh_avatar(self):
+      user = auth_visibility.current_user
+      is_logged_in = auth_visibility.is_logged_in
 
-    if avatar:
-      self.user_avatar_img.source = avatar
-      self.user_avatar_img.visible = True
-      self.user_avatar_link.icon = ""
-    else:
-      self.user_avatar_img.source = None
-      self.user_avatar_img.visible = False
-      self.user_avatar_link.icon = "fa:user-circle"
+      if (
+          hasattr(self, "user_avatar_link")
+          and self.user_avatar_link is not None
+          and hasattr(self, "user_avatar_img")
+          and self.user_avatar_img is not None
+      ):
+        avatar = self._read_user_field(user, "avatar")
+        if avatar:
+          self.user_avatar_img.source = avatar
+          self.user_avatar_img.visible = True
+          self.user_avatar_link.icon = ""
+        else:
+          self.user_avatar_img.source = None
+          self.user_avatar_img.visible = False
+          self.user_avatar_link.icon = "fa:user-circle"
 
-  def set_auth_state(self, is_logged_in):
-    auth_visibility.set_logged_in(bool(is_logged_in))
-    self.refresh_avatar()
+      if hasattr(self, "user_name_label") and self.user_name_label is not None:
+        if isinstance(user, str):
+          display_name = user
+        else:
+          display_name = self._read_user_field(
+              user, "user_name", "display_name", "username", "name", "email"
+          ) or ""
+
+        if display_name:
+          self.user_name_label.text = str(display_name)
+          self.user_name_label.visible = True
+        elif is_logged_in:
+          self.user_name_label.text = "Logged in"
+          self.user_name_label.visible = True
+        else:
+          self.user_name_label.text = "Not logged in"
+          self.user_name_label.visible = True
+
+    def set_auth_state(self, is_logged_in):
+      if is_logged_in:
+        auth_visibility.refresh_auth_state()
+      else:
+        auth_visibility.set_logged_in(False)
+      self.refresh_avatar()
 
   def refresh_auth_links(self):
     auth_visibility.refresh_auth_state()

@@ -3,8 +3,17 @@
     <style>
   .header-avatar-wrap {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: center;
+    gap: 2px;
+    min-width: 60px;
+  }
+  .header-avatar-wrap a,
+  .header-avatar-wrap a i {
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1;
   }
   .header-avatar-wrap img {
     width: 34px !important;
@@ -13,11 +22,21 @@
     object-fit: cover;
     display: block;
   }
+  .header-avatar-name {
+    max-width: 140px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 </style>
     <div class="header-avatar-wrap">
       <anvil-component type="Link" name="user_avatar_link" prop:icon="fa:user-circle" prop:text="" prop:font_size="24" prop:tooltip="My Profile">
         <anvil-component type="Image" name="user_avatar_img" prop:display_mode="zoom_to_fill" prop:height="34" prop:visible="false"></anvil-component>
       </anvil-component>
+      <div class="header-avatar-name">
+        <anvil-component type="Label" name="user_name_label" prop:text="User Name" prop:font_size="12" prop:align="center" prop:foreground="#334155" prop:spacing_above="none" prop:spacing_below="none" prop:visible="true"></anvil-component>
+      </div>
     </div>
   </anvil-block>
   <anvil-block slot="content">

@@ -2,7 +2,7 @@
   <anvil-block slot="content">
     <anvil-component type="ColumnPanel" name="profile_header_panel">
       <anvil-component type="Label" name="heading_label" prop:text="My Profile" prop:bold="true" prop:font_size="20"></anvil-component>
-      <anvil-component type="Label" name="subheading_label" prop:text="Enter your profile details and choose who can see each field." prop:font_size="13"></anvil-component>
+      <anvil-component type="Label" name="subheading_label" prop:text="Enter your profile details and choose who can see each field. You can set privacy to Public, Private, Friends Only and/or Local (Within 100 Miles)" prop:font_size="13"></anvil-component>
     </anvil-component>
     <anvil-component type="ColumnPanel" name="photo_card" prop:role="card">
       <anvil-component type="Label" name="photo_section_label" prop:text="Profile Photo" prop:bold="true" prop:font_size="16"></anvil-component>
@@ -23,5 +23,8 @@
       <anvil-component type="Label" name="save_status_label" prop:text=""></anvil-component>
       <anvil-component type="Button" name="save_profile_btn" prop:text="Save Profile" prop:role="primary-color"></anvil-component>
     </anvil-component>
+  </anvil-block>
+  <anvil-block slot="title">
+    <anvil-component type="Label" name="label_1" prop:text="My Profile" prop:role="h1"></anvil-component>
   </anvil-block>
 </anvil-form>
