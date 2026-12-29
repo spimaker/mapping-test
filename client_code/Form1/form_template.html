@@ -1,0 +1,27 @@
+<anvil-form layout="Mapping_Test.Layouts.NavLayout">
+  <anvil-block slot="content">
+    <anvil-component type="ColumnPanel" name="profile_header_panel">
+      <anvil-component type="Label" name="heading_label" prop:text="My Profile" prop:bold="true" prop:font_size="20"></anvil-component>
+      <anvil-component type="Label" name="subheading_label" prop:text="Enter your profile details and choose who can see each field." prop:font_size="13"></anvil-component>
+    </anvil-component>
+    <anvil-component type="ColumnPanel" name="photo_card" prop:role="card">
+      <anvil-component type="Label" name="photo_section_label" prop:text="Profile Photo" prop:bold="true" prop:font_size="16"></anvil-component>
+      <anvil-component type="Image" name="avatar_preview_img" prop:height="80" prop:display_mode="zoom_to_fill" container:grid_position="PHOTOROW,COL1"></anvil-component>
+      <anvil-component type="FileLoader" name="avatar_uploader" prop:text="Upload Photo" prop:file_types="image/*" container:grid_position="PHOTOROW,COL2"></anvil-component>
+      <anvil-component type="DropDown" name="avatar_privacy_dd" container:grid_position="PHOTOROW,COL3"></anvil-component>
+    </anvil-component>
+    <anvil-component type="ColumnPanel" name="basic_info_card" prop:role="card">
+      <anvil-component type="Label" name="basic_section_label" prop:text="Basic Information" prop:bold="true" prop:font_size="16"></anvil-component>
+      <anvil-component type="ColumnPanel" name="display_name_info" container:grid_position="ROW1,LEFT1">
+        <anvil-component type="Label" name="display_name_lbl" prop:text="Display Name" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="display_name_desc" prop:text="Name shown on your public profile" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextBox" name="display_name_tb" prop:placeholder="Enter display name" container:grid_position="ROW1,MID1"></anvil-component>
+      <anvil-component type="DropDown" name="display_name_privacy_dd" container:grid_position="ROW1,RIGHT1"></anvil-component>
+    </anvil-component>
+    <anvil-component type="FlowPanel" name="save_bar" prop:align="right">
+      <anvil-component type="Label" name="save_status_label" prop:text=""></anvil-component>
+      <anvil-component type="Button" name="save_profile_btn" prop:text="Save Profile" prop:role="primary-color"></anvil-component>
+    </anvil-component>
+  </anvil-block>
+</anvil-form>

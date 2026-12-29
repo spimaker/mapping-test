@@ -82,17 +82,50 @@ class NavLayout(NavLayoutTemplate):
       if comp is not None:
         comp.visible = _profile_expanded
 
+  def refresh_avatar(self):
+    if not (
+        hasattr(self, "user_avatar_link")
+        and self.user_avatar_link is not None
+        and hasattr(self, "user_avatar_img")
+        and self.user_avatar_img is not None
+    ):
+      return
+
+    user = anvil.users.get_user()
+    avatar = None
+    if user is not None:
+      try:
+        avatar = user["avatar"]  # Update 'avatar' if your Users column has a different name
+      except KeyError:
+        avatar = None
+
+    if avatar:
+      self.user_avatar_img.source = avatar
+      self.user_avatar_img.visible = True
+      self.user_avatar_link.icon = ""
+    else:
+      self.user_avatar_img.source = None
+      self.user_avatar_img.visible = False
+      self.user_avatar_link.icon = "fa:user-circle"
+
   def set_auth_state(self, is_logged_in):
     auth_visibility.set_logged_in(bool(is_logged_in))
+    self.refresh_avatar()
 
   def refresh_auth_links(self):
     auth_visibility.refresh_auth_state()
+    self.refresh_avatar()
 
   @handle("self", "show")
   def form_show(self, **event_args):
     self.set_best_friends_expanded(_best_friends_expanded)
     self.set_profile_expanded(_profile_expanded)
     self.refresh_auth_links()
+
+  @handle("user_avatar_link", "click")
+  def user_avatar_link_click(self, **event_args):
+    """This method is called when the header avatar is clicked"""
+    open_layout("Layouts.NavLayout.Profile")
 
   @handle("about_link", "click")
   def about_link_click(self, **event_args):

@@ -1,5 +1,25 @@
 <anvil-form layout="Mapping_Test.Layouts.BaseLayout">
-  <anvil-block slot="actions"></anvil-block>
+  <anvil-block slot="actions">
+    <style>
+  .header-avatar-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .header-avatar-wrap img {
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 50%;
+    object-fit: cover;
+    display: block;
+  }
+</style>
+    <div class="header-avatar-wrap">
+      <anvil-component type="Link" name="user_avatar_link" prop:icon="fa:user-circle" prop:text="" prop:font_size="24" prop:tooltip="My Profile">
+        <anvil-component type="Image" name="user_avatar_img" prop:display_mode="zoom_to_fill" prop:height="34" prop:visible="false"></anvil-component>
+      </anvil-component>
+    </div>
+  </anvil-block>
   <anvil-block slot="content">
     <style>
   .nlc-grid-3-9 {
@@ -63,6 +83,7 @@
     </div>
   </anvil-block>
   <anvil-block slot="title">
-    <anvil-slot name="title"></anvil-slot>
+    <anvil-component type="Label" name="label_1" prop:text="The Naturist Map" prop:bold="true" prop:font_size="24"></anvil-component>
+    <anvil-slot name="title" placeholder="Naturist Map"></anvil-slot>
   </anvil-block>
 </anvil-form>
