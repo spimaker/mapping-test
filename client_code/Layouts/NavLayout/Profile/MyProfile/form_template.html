@@ -1,8 +1,10 @@
 <anvil-form layout="Mapping_Test.Layouts.NavLayout">
+  <anvil-block slot="title">
+    <anvil-component type="Label" name="label_1" prop:text="My Profile" prop:role="h1"></anvil-component>
+  </anvil-block>
   <anvil-block slot="content">
     <anvil-component type="ColumnPanel" name="profile_header_panel">
-      <anvil-component type="Label" name="heading_label" prop:text="My Profile" prop:bold="true" prop:font_size="20"></anvil-component>
-      <anvil-component type="Label" name="subheading_label" prop:text="Enter your profile details and choose who can see each field. You can set privacy to Public, Private, Friends Only and/or Local (Within 100 Miles)" prop:font_size="13"></anvil-component>
+      <anvil-component type="Label" name="subheading_label" prop:text="Enter your profile details and choose who can see each field (Private, Friends Only, Local Within 100 Miles, Local &amp; Friends, or Public)." prop:font_size="13"></anvil-component>
     </anvil-component>
     <anvil-component type="ColumnPanel" name="photo_card" prop:role="card">
       <anvil-component type="Label" name="photo_section_label" prop:text="Profile Photo" prop:bold="true" prop:font_size="16"></anvil-component>
@@ -11,20 +13,77 @@
       <anvil-component type="DropDown" name="avatar_privacy_dd" container:grid_position="PHOTOROW,COL3"></anvil-component>
     </anvil-component>
     <anvil-component type="ColumnPanel" name="basic_info_card" prop:role="card">
-      <anvil-component type="Label" name="basic_section_label" prop:text="Basic Information" prop:bold="true" prop:font_size="16"></anvil-component>
-      <anvil-component type="ColumnPanel" name="display_name_info" container:grid_position="ROW1,LEFT1">
-        <anvil-component type="Label" name="display_name_lbl" prop:text="Display Name" prop:bold="true" prop:spacing_below="none"></anvil-component>
-        <anvil-component type="Label" name="display_name_desc" prop:text="Name shown on your public profile" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      <anvil-component type="Label" name="basic_section_label" prop:text="Identity &amp; Contact" prop:bold="true" prop:font_size="16"></anvil-component>
+      <!-- User Name (read-only) -->
+      <anvil-component type="ColumnPanel" name="user_name_info" container:grid_position="ROW0,LEFT0">
+        <anvil-component type="Label" name="user_name_lbl" prop:text="User Name" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="user_name_desc" prop:text="Your unique handle on The Naturist Map" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
       </anvil-component>
-      <anvil-component type="TextBox" name="display_name_tb" prop:placeholder="Enter display name" container:grid_position="ROW1,MID1"></anvil-component>
-      <anvil-component type="DropDown" name="display_name_privacy_dd" container:grid_position="ROW1,RIGHT1"></anvil-component>
+      <anvil-component type="Label" name="user_name_value_lbl" prop:text="" prop:bold="true" container:grid_position="ROW0,MID0"></anvil-component>
+      <anvil-component type="Label" name="user_name_privacy_note" prop:text="Always visible on map" prop:font_size="12" prop:foreground="#666666" container:grid_position="ROW0,RIGHT0"></anvil-component>
+      <!-- Email (read-only + privacy) -->
+      <anvil-component type="ColumnPanel" name="email_info" container:grid_position="ROW1,LEFT1">
+        <anvil-component type="Label" name="email_lbl" prop:text="Email Address" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="email_desc" prop:text="Verified account email" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="Label" name="email_value_lbl" prop:text="" container:grid_position="ROW1,MID1"></anvil-component>
+      <anvil-component type="DropDown" name="email_privacy_dd" container:grid_position="ROW1,RIGHT1"></anvil-component>
+      <!-- First Name -->
+      <anvil-component type="ColumnPanel" name="first_name_info" container:grid_position="ROW2,LEFT2">
+        <anvil-component type="Label" name="first_name_lbl" prop:text="First Name" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="first_name_desc" prop:text="Encrypted in database; private by default" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextBox" name="first_name_tb" prop:placeholder="First name" container:grid_position="ROW2,MID2"></anvil-component>
+      <anvil-component type="DropDown" name="first_name_privacy_dd" container:grid_position="ROW2,RIGHT2"></anvil-component>
+      <!-- Last Name -->
+      <anvil-component type="ColumnPanel" name="last_name_info" container:grid_position="ROW3,LEFT3">
+        <anvil-component type="Label" name="last_name_lbl" prop:text="Last Name" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="last_name_desc" prop:text="Encrypted in database; private by default" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextBox" name="last_name_tb" prop:placeholder="Last name" container:grid_position="ROW3,MID3"></anvil-component>
+      <anvil-component type="DropDown" name="last_name_privacy_dd" container:grid_position="ROW3,RIGHT3"></anvil-component>
+      <!-- Mobile Phone -->
+      <anvil-component type="ColumnPanel" name="mobile_phone_info" container:grid_position="ROW4,LEFT4">
+        <anvil-component type="Label" name="mobile_phone_lbl" prop:text="Mobile Phone" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="mobile_phone_desc" prop:text="Textable mobile number (encrypted)" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextBox" name="mobile_phone_tb" prop:placeholder="Mobile phone" container:grid_position="ROW4,MID4"></anvil-component>
+      <anvil-component type="DropDown" name="mobile_phone_privacy_dd" container:grid_position="ROW4,RIGHT4"></anvil-component>
+      <!-- Pronouns -->
+      <anvil-component type="ColumnPanel" name="pronouns_info" container:grid_position="ROW5,LEFT5">
+        <anvil-component type="Label" name="pronouns_lbl" prop:text="Pronouns" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="pronouns_desc" prop:text="e.g., he/him, she/her, they/them" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextBox" name="pronouns_tb" prop:placeholder="Enter pronouns" container:grid_position="ROW5,MID5"></anvil-component>
+      <anvil-component type="DropDown" name="pronouns_privacy_dd" container:grid_position="ROW5,RIGHT5"></anvil-component>
+      <!-- Birth Date -->
+      <anvil-component type="ColumnPanel" name="birth_date_info" container:grid_position="ROW6,LEFT6">
+        <anvil-component type="Label" name="birth_date_lbl" prop:text="Birth Date" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="birth_date_desc" prop:text="Used for age verification / demographics (encrypted)" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="DatePicker" name="birth_date_dp" prop:pick_time="false" container:grid_position="ROW6,MID6"></anvil-component>
+      <anvil-component type="DropDown" name="birth_date_privacy_dd" container:grid_position="ROW6,RIGHT6"></anvil-component>
+    </anvil-component>
+    <anvil-component type="ColumnPanel" name="about_me_card" prop:role="card">
+      <anvil-component type="Label" name="about_section_label" prop:text="About Me" prop:bold="true" prop:font_size="16"></anvil-component>
+      <!-- Header Statement -->
+      <anvil-component type="ColumnPanel" name="header_stmt_info" container:grid_position="ROW7,LEFT7">
+        <anvil-component type="Label" name="header_stmt_lbl" prop:text="Header Statement" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="header_stmt_desc" prop:text="Short headline shown at the top of your profile" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextBox" name="header_statement_tb" prop:placeholder="Short intro or motto" container:grid_position="ROW7,MID7"></anvil-component>
+      <anvil-component type="DropDown" name="header_statement_privacy_dd" container:grid_position="ROW7,RIGHT7"></anvil-component>
+      <!-- What Nudity Means to Me -->
+      <anvil-component type="ColumnPanel" name="nudity_means_info" container:grid_position="ROW8,LEFT8">
+        <anvil-component type="Label" name="nudity_means_lbl" prop:text="What Nudity Means to Me" prop:bold="true" prop:spacing_below="none"></anvil-component>
+        <anvil-component type="Label" name="nudity_means_desc" prop:text="Share your perspective on naturism and nudity" prop:font_size="12" prop:foreground="#666666" prop:spacing_above="none"></anvil-component>
+      </anvil-component>
+      <anvil-component type="TextArea" name="nudity_means_ta" prop:placeholder="Write a few sentences..." container:grid_position="ROW8,MID8"></anvil-component>
+      <anvil-component type="DropDown" name="nudity_means_privacy_dd" container:grid_position="ROW8,RIGHT8"></anvil-component>
     </anvil-component>
     <anvil-component type="FlowPanel" name="save_bar" prop:align="right">
       <anvil-component type="Label" name="save_status_label" prop:text=""></anvil-component>
       <anvil-component type="Button" name="save_profile_btn" prop:text="Save Profile" prop:role="primary-color"></anvil-component>
     </anvil-component>
-  </anvil-block>
-  <anvil-block slot="title">
-    <anvil-component type="Label" name="label_1" prop:text="My Profile" prop:role="h1"></anvil-component>
   </anvil-block>
 </anvil-form>

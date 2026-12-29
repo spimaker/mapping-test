@@ -883,6 +883,10 @@ db_schema:
       client_hidden: false
       name: privacy_settings
       type: simpleObject
+    - admin_ui: {order: 14, width: 200}
+      client_hidden: false
+      name: avatar
+      type: media
     indexes: []
     server: full
     title: User_profile

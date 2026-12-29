@@ -1,5 +1,6 @@
 from ._anvil_designer import NavLayoutTemplate
 from anvil import *
+from anvil.designer import in_designer
 import anvil.server
 import anvil.users
 import anvil.tables as tables
@@ -21,6 +22,7 @@ _BEST_FRIENDS_SUBLINKS = (
 )
 _profile_expanded = False
 _PROFILE_SUBLINKS = (
+    "my_profile",
     "have_done",
     "qr_code",
 )
@@ -47,7 +49,8 @@ class NavLayout(NavLayoutTemplate):
 
     self.set_best_friends_expanded(_best_friends_expanded)
     self.set_profile_expanded(_profile_expanded)
-    self.refresh_auth_links()
+    if not in_designer:
+      self.refresh_auth_links()
 
   def show_in_content(self, component):
     if hasattr(self, "slots") and "content" in self.slots:
@@ -83,61 +86,61 @@ class NavLayout(NavLayoutTemplate):
         comp.visible = _profile_expanded
 
   def _read_user_field(self, user, *keys):
-      if user is None:
-        return None
-      for key in keys:
-        try:
-          val = user.get(key) if isinstance(user, dict) else user[key]
-          if val:
-            return val
-        except (KeyError, AttributeError, TypeError):
-          continue
+    if user is None:
       return None
+    for key in keys:
+      try:
+        val = user.get(key) if isinstance(user, dict) else user[key]
+        if val:
+          return val
+      except (KeyError, AttributeError, TypeError):
+        continue
+    return None
 
-    def refresh_avatar(self):
-      user = auth_visibility.current_user
-      is_logged_in = auth_visibility.is_logged_in
+  def refresh_avatar(self):
+    user = auth_visibility.current_user
+    is_logged_in = auth_visibility.is_logged_in
 
-      if (
-          hasattr(self, "user_avatar_link")
-          and self.user_avatar_link is not None
-          and hasattr(self, "user_avatar_img")
-          and self.user_avatar_img is not None
-      ):
-        avatar = self._read_user_field(user, "avatar")
-        if avatar:
-          self.user_avatar_img.source = avatar
-          self.user_avatar_img.visible = True
-          self.user_avatar_link.icon = ""
-        else:
-          self.user_avatar_img.source = None
-          self.user_avatar_img.visible = False
-          self.user_avatar_link.icon = "fa:user-circle"
-
-      if hasattr(self, "user_name_label") and self.user_name_label is not None:
-        if isinstance(user, str):
-          display_name = user
-        else:
-          display_name = self._read_user_field(
-              user, "user_name", "display_name", "username", "name", "email"
-          ) or ""
-
-        if display_name:
-          self.user_name_label.text = str(display_name)
-          self.user_name_label.visible = True
-        elif is_logged_in:
-          self.user_name_label.text = "Logged in"
-          self.user_name_label.visible = True
-        else:
-          self.user_name_label.text = "Not logged in"
-          self.user_name_label.visible = True
-
-    def set_auth_state(self, is_logged_in):
-      if is_logged_in:
-        auth_visibility.refresh_auth_state()
+    if (
+        hasattr(self, "user_avatar_link")
+        and self.user_avatar_link is not None
+        and hasattr(self, "user_avatar_img")
+        and self.user_avatar_img is not None
+    ):
+      avatar = self._read_user_field(user, "avatar")
+      if avatar:
+        self.user_avatar_img.source = avatar
+        self.user_avatar_img.visible = True
+        self.user_avatar_link.icon = ""
       else:
-        auth_visibility.set_logged_in(False)
-      self.refresh_avatar()
+        self.user_avatar_img.source = None
+        self.user_avatar_img.visible = False
+        self.user_avatar_link.icon = "fa:user-circle"
+
+    if hasattr(self, "user_name_label") and self.user_name_label is not None:
+      if isinstance(user, str):
+        display_name = user
+      else:
+        display_name = self._read_user_field(
+            user, "user_name", "display_name", "username", "name", "email"
+        ) or ""
+
+      if display_name:
+        self.user_name_label.text = str(display_name)
+        self.user_name_label.visible = True
+      elif is_logged_in:
+        self.user_name_label.text = "Logged in"
+        self.user_name_label.visible = True
+      else:
+        self.user_name_label.text = "Not logged in"
+        self.user_name_label.visible = True
+
+  def set_auth_state(self, is_logged_in):
+    if is_logged_in:
+      auth_visibility.refresh_auth_state()
+    else:
+      auth_visibility.set_logged_in(False)
+    self.refresh_avatar()
 
   def refresh_auth_links(self):
     auth_visibility.refresh_auth_state()
@@ -147,12 +150,13 @@ class NavLayout(NavLayoutTemplate):
   def form_show(self, **event_args):
     self.set_best_friends_expanded(_best_friends_expanded)
     self.set_profile_expanded(_profile_expanded)
-    self.refresh_auth_links()
+    if not in_designer:
+      self.refresh_auth_links()
 
   @handle("user_avatar_link", "click")
   def user_avatar_link_click(self, **event_args):
     """This method is called when the header avatar is clicked"""
-    open_layout("Layouts.NavLayout.Profile")
+    open_layout("Layouts.NavLayout.Profile.MyProfile")
 
   @handle("about_link", "click")
   def about_link_click(self, **event_args):
@@ -197,6 +201,11 @@ class NavLayout(NavLayoutTemplate):
     """This method is called when the link is clicked"""
     self.set_profile_expanded(not _profile_expanded)
     open_layout("Layouts.NavLayout.Profile")
+
+  @handle("my_profile", "click")
+  def my_profile_click(self, **event_args):
+    """This method is called when the link is clicked"""
+    open_layout("Layouts.NavLayout.Profile.MyProfile")
 
   @handle("have_done", "click")
   def have_done_click(self, **event_args):

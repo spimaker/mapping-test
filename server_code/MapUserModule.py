@@ -13,6 +13,8 @@ import anvil.tables as tables
 from anvil.tables import app_tables, query as q
 import anvil.users
 from . import crypto_service
+from datetime import date
+from Mapping_Test.PrivacyOptions import DEFAULT_PRIVACY, VALID_PRIVACY_VALUES
 
 
 ROLE_LEVELS = {
@@ -159,7 +161,7 @@ def _find_user_profile_row(user_name):
     return None
 
 
-def _sync_user_profile(user_name, qr_media=None):
+def _sync_user_profile(user_name, qr_media=None, avatar_media=None):
   """Creates or updates the User_profile row with hashed user ID and encrypted policy fields."""
   clean_user = (user_name or "").strip().lower()
   if not clean_user:
@@ -176,6 +178,8 @@ def _sync_user_profile(user_name, qr_media=None):
     row_data = {"user": user_hash}
     if qr_media is not None:
       row_data["qr_code"] = qr_media
+    if avatar_media is not None:
+      row_data["avatar"] = avatar_media
     prepared = crypto_service.prepare_row_for_save(
         "user_profile", row_data, user_or_id=user_hash
     )
@@ -186,6 +190,8 @@ def _sync_user_profile(user_name, qr_media=None):
     updates["user"] = user_hash
   if qr_media is not None:
     updates["qr_code"] = qr_media
+  if avatar_media is not None:
+    updates["avatar"] = avatar_media
 
   if updates:
     prepared = crypto_service.prepare_row_for_save(
@@ -198,6 +204,159 @@ def _sync_user_profile(user_name, qr_media=None):
 def save_user_qr_code(user_name, qr_media):
   """Saves generated QR Media into User_profile.qr_code for user_name."""
   return _sync_user_profile(user_name, qr_media=qr_media)
+
+
+def save_user_avatar(user_name, avatar_media):
+  """Saves uploaded avatar Media into User_profile.avatar for user_name."""
+  return _sync_user_profile(user_name, avatar_media=avatar_media)
+
+@anvil.server.callable
+def get_my_profile():
+  """Returns decrypted profile values (from Users + User_profile), avatar Media, and privacy_settings."""
+  user_row = get_authenticated_user_row()
+  if user_row is None:
+    return None
+
+  dec_user = crypto_service.decrypt_row(
+      "users", user_row, allow_plaintext_legacy=True
+  )
+  user_name = (dec_user.get("user_name") or "").strip().lower()
+  if not user_name:
+    return None
+
+  user_hash = crypto_service.hash_user_id(user_name)
+  profile_row = _find_user_profile_row(user_name)
+
+  dec_profile = {}
+  if profile_row is not None:
+    dec_profile = crypto_service.decrypt_row(
+        "user_profile",
+        profile_row,
+        user_or_id=user_hash,
+        allow_plaintext_legacy=True,
+    )
+
+  raw_privacy = dec_profile.get("privacy_settings")
+  privacy = dict(raw_privacy) if isinstance(raw_privacy, dict) else {}
+
+  # Normalize birth_date to date object if stored as date or ISO string
+  bdate = dec_profile.get("birth_date")
+  if isinstance(bdate, str) and bdate.strip():
+    try:
+      bdate = date.fromisoformat(bdate.strip()[:10])
+    except Exception:
+      bdate = None
+  elif isinstance(bdate, datetime):
+    bdate = bdate.date()
+
+  avatar = _safe_get(profile_row, "avatar") or _safe_get(
+      profile_row, "profile_picture"
+  )
+
+  return {
+      "user_name": user_name,
+      "email": (dec_user.get("email") or "").strip().lower(),
+      "first_name": dec_profile.get("first_name")
+      or dec_user.get("first_name")
+      or "",
+      "last_name": dec_profile.get("last_name")
+      or dec_user.get("last_name")
+      or "",
+      "mobile_phone": dec_user.get("mobile_phone") or "",
+      "pronouns": dec_profile.get("pronouns") or "",
+      "birth_date": bdate,
+      "header_statement": dec_profile.get("header_statement") or "",
+      "nudity_means": dec_profile.get("nudity_means") or "",
+      "avatar": avatar,
+      "privacy_settings": privacy,
+  }
+
+
+@anvil.server.callable
+def save_my_profile(profile_data, privacy_updates=None, avatar_media=None):
+  """Saves MyProfile fields to User_profile & Users and merges privacy_settings."""
+  user_row = get_authenticated_user_row()
+  if user_row is None:
+    return {"status": "error", "message": "You must be logged in."}
+
+  user_name = get_authenticated_user_name()
+  if not user_name:
+    return {"status": "error", "message": "Authenticated user not found."}
+
+  profile_tbl = _get_table("User_profile")
+  if profile_tbl is None:
+    return {"status": "error", "message": "User_profile table not found."}
+
+  user_hash = crypto_service.hash_user_id(user_name)
+  profile_row = _find_user_profile_row(user_name)
+
+  # Preserve existing privacy_settings (such as 'have_done')
+  existing_privacy = {}
+  if profile_row is not None:
+    dec_profile = crypto_service.decrypt_row(
+        "user_profile",
+        profile_row,
+        user_or_id=user_hash,
+        allow_plaintext_legacy=True,
+    )
+    if isinstance(dec_profile.get("privacy_settings"), dict):
+      existing_privacy = dict(dec_profile["privacy_settings"])
+
+  if isinstance(privacy_updates, dict):
+    for key, val in privacy_updates.items():
+      clean_val = (val or DEFAULT_PRIVACY).strip().lower()
+      existing_privacy[key] = (
+          clean_val if clean_val in VALID_PRIVACY_VALUES else DEFAULT_PRIVACY
+      )
+
+  data = dict(profile_data or {})
+  first_name = (data.get("first_name") or "").strip()
+  last_name = (data.get("last_name") or "").strip()
+  mobile_phone = (data.get("mobile_phone") or "").strip()
+
+  # Sync first_name, last_name, mobile_phone on Users
+  user_updates = crypto_service.prepare_row_for_save(
+      "users",
+      {
+          "first_name": first_name,
+          "last_name": last_name,
+          "mobile_phone": mobile_phone,
+      },
+  )
+  user_row.update(**user_updates)
+
+  # Prepare User_profile updates
+  bdate_val = data.get("birth_date")
+  if isinstance(bdate_val, date):
+    bdate_val = bdate_val.isoformat()
+
+  profile_updates = {
+      "first_name": first_name,
+      "last_name": last_name,
+      "pronouns": (data.get("pronouns") or "").strip(),
+      "birth_date": bdate_val,
+      "header_statement": (data.get("header_statement") or "").strip(),
+      "nudity_means": (data.get("nudity_means") or "").strip(),
+      "privacy_settings": existing_privacy,
+  }
+  if avatar_media is not None:
+    profile_updates["avatar"] = avatar_media
+
+  if profile_row is None:
+    profile_updates["user"] = user_hash
+    prepared = crypto_service.prepare_row_for_save(
+        "user_profile", profile_updates, user_or_id=user_hash
+    )
+    profile_tbl.add_row(**prepared)
+  else:
+    if _safe_get(profile_row, "user") != user_hash:
+      profile_updates["user"] = user_hash
+    prepared = crypto_service.prepare_row_for_save(
+        "user_profile", profile_updates, user_or_id=user_hash
+    )
+    profile_row.update(**prepared)
+
+  return {"status": "success", "message": "Profile saved!"}
 
 
 def _generate_and_send_otp(user, email, expiry_minutes=15):
@@ -224,6 +383,7 @@ def _generate_and_send_otp(user, email, expiry_minutes=15):
       "message": "Verification code sent to your email!",
   }
 
+
 @anvil.server.callable
 def get_auth_context():
   """Returns login status, decrypted user_name, and role in a single server call."""
@@ -245,7 +405,7 @@ def get_auth_context():
       "user_name": user_name,
       "role": get_user_role(user_row),
   }
-  
+
 
 @anvil.server.callable
 def register_user(
@@ -414,20 +574,42 @@ def verify_email_otp(email, code_entered=None, code=None):
   }
 
 
+def get_authenticated_user_row():
+  """Returns the active app_tables.users row for the logged-in session, or None."""
+  email = anvil.server.session.get("logged_in_email")
+  if email:
+    return _find_user_by_email(email)
+  return anvil.users.get_user()
+
+
 @anvil.server.callable
 def get_authenticated_user():
-  email = anvil.server.session.get("logged_in_email")
-  if not email:
+  """Returns decrypted email, user_name, and User_profile avatar for the logged-in user."""
+  user = get_authenticated_user_row()
+  if user is None or _safe_get(user, "enabled") is False:
     return None
 
-  user = _find_user_by_email(email)
-  if user is None:
-    return None
+  raw_email = _safe_get(user, "email")
+  if raw_email and crypto_service.is_encrypted_value(raw_email):
+    raw_email = crypto_service.decrypt_value("users", "email", raw_email)
+  clean_email = (
+      raw_email or anvil.server.session.get("logged_in_email") or ""
+  ).strip().lower()
+
+  raw_name = _safe_get(user, "user_name")
+  if raw_name and crypto_service.is_encrypted_value(raw_name):
+    raw_name = crypto_service.decrypt_value("users", "user_name", raw_name)
+  user_name = (raw_name or "").strip().lower() or None
+
+  avatar = None
+  if user_name:
+    profile_row = _find_user_profile_row(user_name)
+    avatar = _safe_get(profile_row, "avatar")
 
   return {
-      "email": user["email"],
-      "user_name": user["user_name"],  # ensure your table column name matches
-      # "avatar": user["avatar"],      # uncomment once you have an avatar Media column
+      "email": clean_email,
+      "user_name": user_name,
+      "avatar": avatar,
   }
 
 
@@ -444,14 +626,6 @@ def get_authenticated_user_name():
     raw_name = crypto_service.decrypt_value("users", "user_name", raw_name)
   user_name = (raw_name or "").strip().lower()
   return user_name or None
-
-
-def get_authenticated_user_row():
-  """Returns the active app_tables.users row for the logged-in session, or None."""
-  email = get_authenticated_user()
-  if email:
-    return _find_user_by_email(email)
-  return anvil.users.get_user()
 
 
 def get_user_role(user_row=None):
