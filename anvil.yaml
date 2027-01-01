@@ -1009,6 +1009,12 @@ scheduled_tasks:
     at: {minute: 30}
     every: hour
     n: 1
+- job_id: GLFQWQRC
+  task_name: non_us_random_mapitem_cron_task
+  time_spec:
+    at: {}
+    every: minute
+    n: 5
 secrets:
   admin_password:
     type: secret
