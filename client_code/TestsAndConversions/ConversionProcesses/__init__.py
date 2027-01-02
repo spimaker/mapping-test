@@ -1,5 +1,6 @@
 from ._anvil_designer import ConversionProcessesTemplate
 from anvil import Notification, TextBox, alert
+from anvil.designer import in_designer
 import anvil
 import anvil.server
 import anvil.tables as tables
@@ -13,6 +14,20 @@ class ConversionProcesses(ConversionProcessesTemplate):
     # Set Form properties and Data Bindings
     self.init_components(**properties)
     self.use_test_table = True
+    self._startup_prompt_shown = False
+    self._active_batch_task_id = None
+    self._last_batch_added_ids = None
+    self.set_event_handler("show", self._on_form_show)
+
+  def _on_form_show(self, **event_args):
+    if in_designer or self._startup_prompt_shown:
+      return
+    self._startup_prompt_shown = True
+    if self._ensure_admin_access():
+      self._refresh_cron_status()
+    else:
+      if hasattr(self, "cron_status_label"):
+        self.cron_status_label.text = "Locked — enter admin password to run protected processes."
 
   def _ensure_admin_access(self):
     """Allows action if logged in as admin or admin_password was unlocked this session."""
@@ -35,6 +50,122 @@ class ConversionProcesses(ConversionProcessesTemplate):
 
     alert(res.get("message", "Invalid admin password."), title="Access Denied")
     return False
+
+  def admin_unlock_button_click(self, **event_args):
+    if anvil.server.call("is_admin_authorized"):
+      lock_it = alert(
+          "Admin session is currently unlocked.",
+          title="Admin Session Active",
+          buttons=[("Lock Session", True), ("Keep Unlocked", False)],
+      )
+      if lock_it:
+        anvil.server.call("clear_admin_authorized")
+        if hasattr(self, "cron_status_label"):
+          self.cron_status_label.text = "Admin session locked."
+        Notification("Admin session locked.").show()
+    else:
+      if self._ensure_admin_access():
+        self._refresh_cron_status()
+
+  def _refresh_cron_status(self):
+    if not anvil.server.call("is_admin_authorized"):
+      return None
+    status = anvil.server.call(
+        "get_non_us_cron_status",
+        batch_task_id=self._active_batch_task_id,
+    )
+    enabled_txt = "ENABLED (runs every 5 min)" if status["cron_enabled"] else "STOPPED / PAUSED"
+    running_txt = " | Running now" if status["cron_lock_active"] else ""
+    last_txt = f" | Last completed: {status['last_completed_at']}" if status["last_completed_at"] else ""
+    if hasattr(self, "cron_status_label"):
+      self.cron_status_label.text = f"Cron Status: {enabled_txt}{running_txt}{last_txt}"
+    return status
+
+  def stop_cron_button_click(self, **event_args):
+    """Interrupts any running cron/batch task and pauses future 5-minute cron runs."""
+    if not self._ensure_admin_access():
+      return
+    res = anvil.server.call("stop_non_us_cron", kill_batch_too=True)
+    if hasattr(self, "cron_poll_timer"):
+      self.cron_poll_timer.interval = 0
+    self._refresh_cron_status()
+    if hasattr(self, "cron_output_area"):
+      self.cron_output_area.text = res["message"]
+    Notification(res["message"], style="warning").show()
+
+  def enable_cron_button_click(self, **event_args):
+    if not self._ensure_admin_access():
+      return
+    res = anvil.server.call("enable_non_us_cron")
+    self._refresh_cron_status()
+    Notification(res["message"], style="success").show()
+
+  def run_100_test_button_click(self, **event_args):
+    """Runs the random non-US address process 100 times outside the cron."""
+    if not self._ensure_admin_access():
+      return
+    self.run_100_test_button.enabled = False
+    try:
+      res = anvil.server.call("start_non_us_random_batch", count=100)
+      self._active_batch_task_id = res["task_id"]
+      self._last_batch_added_ids = None
+      if hasattr(self, "cron_output_area"):
+        self.cron_output_area.text = f"{res['message']}\nPolling progress..."
+      if hasattr(self, "cron_poll_timer"):
+        self.cron_poll_timer.interval = 3
+    except Exception as e:
+      self.run_100_test_button.enabled = True
+      alert(f"Error starting 100x batch: {e}", title="Error")
+
+  def cron_poll_timer_tick(self, **event_args):
+    if not self._active_batch_task_id:
+      self.cron_poll_timer.interval = 0
+      return
+    status = self._refresh_cron_status()
+    batch = (status or {}).get("batch") or {}
+    state = batch.get("state") or {}
+    completed = state.get("completed", 0)
+    target = state.get("target", 100)
+    err_cnt = state.get("error_count", 0)
+    elapsed = state.get("elapsed_sec", 0)
+
+    if hasattr(self, "cron_output_area"):
+      self.cron_output_area.text = (
+          f"100x Batch Status: {state.get('status', 'running')}\n"
+          f"Added: {completed}/{target} | Errors: {err_cnt} | Elapsed: {elapsed}s"
+      )
+
+    if not batch.get("is_running"):
+      self.cron_poll_timer.interval = 0
+      self.run_100_test_button.enabled = True
+      self._last_batch_added_ids = state.get("added_ids") or None
+      self._active_batch_task_id = None
+      self.verify_100_button_click()
+
+  def verify_100_button_click(self, **event_args):
+    if not self._ensure_admin_access():
+      return
+    report = anvil.server.call(
+        "verify_recent_non_us_map_items",
+        added_ids=self._last_batch_added_ids,
+        limit=100,
+    )
+    lines = [
+        f"Checked: {report['total_checked']} records",
+        f"Non-US country_code OK: {report['non_us_ok']}/{report['total_checked']}",
+        f"User hashed (uh_...) OK: {report['user_hashed_ok']}/{report['total_checked']}",
+        f"address_1 encrypted OK: {report['address_1_encrypted_ok']}/{report['total_checked']}",
+        f"address_2 encrypted OK: {report['address_2_encrypted_ok']}/{report['total_checked']}",
+        f"formatted_address encrypted OK: {report['formatted_address_encrypted_ok']}/{report['total_checked']}",
+        f"Decryption verified OK: {report['decrypt_ok']}/{report['total_checked']}",
+        f"Countries ({len(report['distinct_countries'])}): {', '.join(report['distinct_countries'])}",
+        "",
+        "--- Sample Records (Decrypted) ---",
+    ]
+    for p in report.get("previews", []):
+      lines.append(str(p))
+    if hasattr(self, "cron_output_area"):
+      self.cron_output_area.text = "\n".join(lines)
 
   def sync_countries_button_click(self, **event_args):
     """Triggered when 'DataHub Countries' button is clicked."""

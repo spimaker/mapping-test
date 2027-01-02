@@ -18,4 +18,12 @@
   <anvil-component type="Button" name="Get_local_data" prop:text="Get Local Data" container:grid_position="ULNHQD,DWSHWU"></anvil-component>
   <anvil-component type="Button" name="randomize_mapitem_dates" prop:text="Randomize MapItem Dates" container:grid_position="KSTZWN,XNKQJZ"></anvil-component>
   <anvil-component type="Button" name="change_mapitem_user" prop:text="Change MapItem Users" on:click="self.change_mapitem_user_click" container:grid_position="VWJXLC,KAKDMV"></anvil-component>
+  <anvil-component type="Label" name="cron_status_label" container:grid_position="OJHEPB,HLVQIT"></anvil-component>
+  <anvil-component type="Button" name="admin_unlock_button" prop:text="Admin Unlock / Lock" on:click="self.admin_unlock_button_click" container:grid_position="YKHJFG,GZXNNJ"></anvil-component>
+  <anvil-component type="Button" name="enable_cron_button" prop:text="Enable 5 Min. Cron" on:click="self.enable_cron_button_click" container:grid_position="NMJXEU,IJLLDA"></anvil-component>
+  <anvil-component type="Button" name="stop_cron_button" prop:text=" Stop / Interrupt Cron" on:click="self.stop_cron_button_click" container:grid_position="MGNSCK,OTJKEY"></anvil-component>
+  <anvil-component type="Button" name="run_100_test_button" prop:text="Run 100x Non-US Test" on:click="self.run_100_test_button_click" container:grid_position="SZWRNJ,PAFQWS"></anvil-component>
+  <anvil-component type="Button" name="verify_100_button" prop:text="Verify Latest 100 Records" on:click="self.verify_100_button_click" container:grid_position="YGBMOH,TZSOGH"></anvil-component>
+  <anvil-component type="TextArea" name="cron_output_area" prop:height='"250"' container:grid_position="TBNRTZ,MIQUAA"></anvil-component>
+  <anvil-component type="Timer" name="cron_poll_timer" prop:interval="0" on:tick="self.cron_poll_timer_tick" container:grid_position="KXCMXS,ZKWZMA"></anvil-component>
 </anvil-form>
