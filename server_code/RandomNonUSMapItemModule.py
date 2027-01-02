@@ -25,11 +25,15 @@ LOCK_LEASE_MINUTES = 4
 OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.openstreetmap.fr/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 ]
 _ENDPOINT_CYCLE = itertools.cycle(OVERPASS_ENDPOINTS)
 _ENDPOINT_COOLDOWN_UNTIL = {}
+_LAST_OVERPASS_CALL_BY_URL = {}
+OVERPASS_MIN_INTERVAL_SEC = 4.0
+
+_PHOTON_COOLDOWN_UNTIL = 0.0
+_LAST_PHOTON_CALL_AT = 0.0
 
 # In-memory cache (preserved when server_persist=true)
 _POSTAL_POOL_CACHE = {
@@ -242,7 +246,6 @@ def _row_to_postal_entry(row, source="geonames"):
             "lon": lon,
         }
 
-    # Fallback: datahub_postal_codes
     cc = (row["Country_Code"] or "").strip().upper()
     pc = (row["Postal_Code"] or "").strip()
     if not cc or cc == "US" or not pc:
@@ -284,21 +287,19 @@ def _load_non_us_postal_pool(force_refresh=False):
     )
 
     total_geo = len(geo_iter)
-    if total_geo > 0 and total_geo <= 60000:
+    if 0 < total_geo <= 60000:
         for r in geo_iter:
             entry = _row_to_postal_entry(r, source="geonames")
             if entry and entry["lat"] is not None and entry["lon"] is not None:
                 by_country.setdefault(entry["country_code"], []).append(entry)
     elif total_geo > 60000:
-        # Large global table: discover which non-US countries exist without pulling all rows
         for c_obj in pycountry.countries:
             cc = c_obj.alpha_2.upper()
             if cc == "US":
                 continue
             if app_tables.data_geonames_postal.get(Country_code=cc) is not None:
-                by_country[cc] = None  # Lazy-loaded per country on pick
+                by_country[cc] = None
 
-    # Fallback to datahub_postal_codes if Data_Geonames_Postal has no non-US rows
     if not by_country:
         hub_iter = app_tables.datahub_postal_codes.search(
             q.fetch_only("Country_Code", "State_Code", "Postal_Code", "City_code", "center_lat", "center_lon"),
@@ -326,7 +327,6 @@ def _pick_random_non_us_postal():
     cc = random.choice(countries)
     bucket = by_country.get(cc)
     if bucket is None:
-        # Lazy load single country for large tables
         rows = app_tables.data_geonames_postal.search(
             q.fetch_only(
                 "Country_code", "Postal_code", "Place",
@@ -348,7 +348,7 @@ def _pick_random_non_us_postal():
 
 
 # ==============================================================================
-# OVERPASS ADDRESS FETCHING
+# ADDRESS FETCHING (PHOTON + OVERPASS WITH PER-MIRROR WAIT & COOLDOWNS)
 # ==============================================================================
 
 def _haversine_km(lat1, lon1, lat2, lon2):
@@ -360,18 +360,139 @@ def _haversine_km(lat1, lon1, lat2, lon2):
     return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
 
 
-def _post_overpass(query, connect_timeout=6, read_timeout=20, cooldown_sec=60):
-    headers = {"User-Agent": "NaturistMapNonUSHarvester/1.0"}
+def _fetch_photon_addresses(postal_entry, max_distance_km=50.0):
+    """Queries Photon (/structured then /reverse) for house-level OSM addresses."""
+    global _PHOTON_COOLDOWN_UNTIL, _LAST_PHOTON_CALL_AT
+
+    now = time.time()
+    if _PHOTON_COOLDOWN_UNTIL > now:
+        return []
+
+    cc = postal_entry["country_code"]
+    pc = postal_entry["postal_code"]
+    lat = postal_entry["lat"]
+    lon = postal_entry["lon"]
+    target_pc_norm = re.sub(r"\s+", "", pc).upper()
+
+    headers = {"User-Agent": "NaturistMapNonUSHarvester/1.2"}
+
+    def _call_photon(url, params):
+        global _PHOTON_COOLDOWN_UNTIL, _LAST_PHOTON_CALL_AT
+        wait = 1.25 - (time.time() - _LAST_PHOTON_CALL_AT)
+        if wait > 0:
+            time.sleep(wait)
+        _LAST_PHOTON_CALL_AT = time.time()
+        try:
+            resp = requests.get(url, params=params, headers=headers, timeout=10)
+            if resp.status_code in (429, 403, 502, 503, 504):
+                _PHOTON_COOLDOWN_UNTIL = time.time() + 45
+                return []
+            resp.raise_for_status()
+            return resp.json().get("features", [])
+        except Exception:
+            _PHOTON_COOLDOWN_UNTIL = time.time() + 30
+            return []
+
+    def _parse_features(features, allow_untagged=False):
+        out = []
+        for feat in features:
+            props = feat.get("properties") or {}
+            coords = (feat.get("geometry") or {}).get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            lon_f, lat_f = float(coords[0]), float(coords[1])
+
+            house_no = str(props.get("housenumber") or "").strip()
+            street = str(props.get("street") or "").strip()
+            if not house_no or not street:
+                continue
+
+            feat_cc = str(props.get("countrycode") or "").strip().upper()
+            if feat_cc and feat_cc != cc:
+                continue
+
+            feat_pc = str(props.get("postcode") or "").strip()
+            if feat_pc:
+                feat_pc_norm = re.sub(r"\s+", "", feat_pc).upper()
+                if not (feat_pc_norm == target_pc_norm or feat_pc_norm.startswith(target_pc_norm)):
+                    continue
+            elif not allow_untagged:
+                continue
+
+            if lat is not None and lon is not None:
+                if _haversine_km(lat, lon, lat_f, lon_f) > max_distance_km:
+                    continue
+
+            city = str(
+                props.get("city")
+                or props.get("town")
+                or props.get("village")
+                or props.get("district")
+                or props.get("locality")
+                or ""
+            ).strip()
+            osm_state = str(props.get("state") or "").strip()
+            out.append({
+                "address_1": f"{house_no} {street}".strip(),
+                "address_2": "",
+                "city": city,
+                "osm_state": osm_state,
+                "lat": lat_f,
+                "lon": lon_f,
+            })
+        return out
+
+    feats = _call_photon(
+        "https://photon.komoot.io/structured",
+        {
+            "countrycode": cc,
+            "postcode": pc,
+            "lat": lat,
+            "lon": lon,
+            "layer": "house",
+            "limit": 20,
+        },
+    )
+    hits = _parse_features(feats, allow_untagged=False)
+    if hits:
+        return hits
+
+    feats_rev = _call_photon(
+        "https://photon.komoot.io/reverse",
+        {
+            "lat": lat,
+            "lon": lon,
+            "radius": 3,
+            "layer": "house",
+            "limit": 20,
+        },
+    )
+    return _parse_features(feats_rev, allow_untagged=True)
+
+
+def _overpass_available():
+    now = time.time()
+    return any(_ENDPOINT_COOLDOWN_UNTIL.get(u, 0) <= now for u in OVERPASS_ENDPOINTS)
+
+
+def _post_overpass(query, connect_timeout=5, read_timeout=15, cooldown_sec=65):
+    headers = {"User-Agent": "NaturistMapNonUSHarvester/1.2"}
     now = time.time()
     start_url = next(_ENDPOINT_CYCLE)
     start_idx = OVERPASS_ENDPOINTS.index(start_url)
     rotated = OVERPASS_ENDPOINTS[start_idx:] + OVERPASS_ENDPOINTS[:start_idx]
 
-    active = [u for u in rotated if _ENDPOINT_COOLDOWN_UNTIL.get(u, 0) <= now]
-    candidates = active if active else rotated
+    candidates = [u for u in rotated if _ENDPOINT_COOLDOWN_UNTIL.get(u, 0) <= now]
+    if not candidates:
+        raise RuntimeError("All Overpass endpoints in cooldown.")
 
     last_err = None
     for url in candidates:
+        elapsed_since_last = time.time() - _LAST_OVERPASS_CALL_BY_URL.get(url, 0.0)
+        if elapsed_since_last < OVERPASS_MIN_INTERVAL_SEC:
+            time.sleep(OVERPASS_MIN_INTERVAL_SEC - elapsed_since_last)
+        _LAST_OVERPASS_CALL_BY_URL[url] = time.time()
+
         try:
             resp = requests.post(
                 url,
@@ -389,10 +510,9 @@ def _post_overpass(query, connect_timeout=6, read_timeout=20, cooldown_sec=60):
         except Exception as e:
             last_err = e
             _ENDPOINT_COOLDOWN_UNTIL[url] = time.time() + cooldown_sec
+            print(f"[Overpass skip] {url}: {e}")
 
-    if last_err:
-        raise last_err
-    raise RuntimeError("No Overpass endpoints available.")
+    raise last_err
 
 
 def _build_postcode_filter(pcode, country_code):
@@ -473,34 +593,44 @@ def _fetch_addresses_for_postal(postal_entry):
     lat = postal_entry["lat"]
     lon = postal_entry["lon"]
 
-    deg_pad = 0.35
-    bbox_clause = f"({lat - deg_pad:.4f},{lon - deg_pad:.4f},{lat + deg_pad:.4f},{lon + deg_pad:.4f})"
-    pc_filter = _build_postcode_filter(pc, cc)
+    # 1. Try Overpass if at least one mirror is not in cooldown
+    if _overpass_available():
+        deg_pad = 0.10
+        bbox_clause = f"({lat - deg_pad:.4f},{lon - deg_pad:.4f},{lat + deg_pad:.4f},{lon + deg_pad:.4f})"
+        pc_filter = _build_postcode_filter(pc, cc)
 
-    direct_query = f"""
-    [out:json][timeout:18];
-    (
-      node{pc_filter}["addr:street"]["addr:housenumber"]{bbox_clause};
-      way{pc_filter}["addr:street"]["addr:housenumber"]{bbox_clause};
-    );
-    out center tags;
-    """
-    data = _post_overpass(direct_query)
-    hits = _extract_valid_addresses(data, postal_entry, allow_untagged_postcode=False)
-    if hits:
-        return hits
+        direct_query = f"""
+        [out:json][timeout:12];
+        (
+          node{pc_filter}["addr:street"]["addr:housenumber"]{bbox_clause};
+          way{pc_filter}["addr:street"]["addr:housenumber"]{bbox_clause};
+        );
+        out center tags;
+        """
+        data = _post_overpass(direct_query)
+        hits = _extract_valid_addresses(data, postal_entry, allow_untagged_postcode=False)
+        if hits:
+            return hits
 
-    # Fallback: addresses within 2km of postal centroid with matching or untagged postcode
-    around_query = f"""
-    [out:json][timeout:18];
-    (
-      node(around:2000,{lat:.5f},{lon:.5f})["addr:street"]["addr:housenumber"];
-      way(around:2000,{lat:.5f},{lon:.5f})["addr:street"]["addr:housenumber"];
-    );
-    out center tags;
-    """
-    data_around = _post_overpass(around_query)
-    return _extract_valid_addresses(data_around, postal_entry, allow_untagged_postcode=True)
+        if _overpass_available():
+            time.sleep(1.2)
+            around_query = f"""
+            [out:json][timeout:12];
+            (
+              node(around:2000,{lat:.5f},{lon:.5f})["addr:street"]["addr:housenumber"];
+              way(around:2000,{lat:.5f},{lon:.5f})["addr:street"]["addr:housenumber"];
+            );
+            out center tags;
+            """
+            data_around = _post_overpass(around_query)
+            hits_around = _extract_valid_addresses(
+                data_around, postal_entry, allow_untagged_postcode=True
+            )
+            if hits_around:
+                return hits_around
+
+    # 2. Fallback to Photon when Overpass is in cooldown or returned 0 hits
+    return _fetch_photon_addresses(postal_entry)
 
 
 # ==============================================================================
@@ -545,10 +675,10 @@ def _upsert_summary_row(summary_table, match_query, lat_f, lon_f):
 # CORE SINGLE-RECORD INSERTION
 # ==============================================================================
 
-def add_random_non_us_map_item(max_postal_attempts=12):
+def add_random_non_us_map_item(max_postal_attempts=15):
     """
     1. Selects a random postal code from any country other than US.
-    2. Selects a random address within that postal code via Overpass.
+    2. Selects a random address within that postal code (Overpass + Photon fallback).
     3. Inserts a record into MapItems_Test with encrypted address_1/address_2/formatted_address
        and hashed user, plus syncs Map_user_lookup and summary tables.
     """
@@ -557,14 +687,19 @@ def add_random_non_us_map_item(max_postal_attempts=12):
         if not postal_entry:
             continue
 
+        addresses = []
         try:
             addresses = _fetch_addresses_for_postal(postal_entry)
         except Exception as e:
             print(f"[Attempt {attempt}] Overpass error for {postal_entry['country_code']} {postal_entry['postal_code']}: {e}")
-            time.sleep(0.5)
-            continue
+            addresses = _fetch_photon_addresses(postal_entry)
 
         if not addresses:
+            if not _overpass_available() and _PHOTON_COOLDOWN_UNTIL > time.time():
+                print("[Backoff] All Overpass mirrors and Photon in cooldown; sleeping 15s...")
+                time.sleep(15)
+            else:
+                time.sleep(1.0)
             continue
 
         random.shuffle(addresses)
@@ -585,7 +720,6 @@ def add_random_non_us_map_item(max_postal_attempts=12):
             raw_user = f"{cc}/{state}/{city}/{pc}/{address_1}"
             user_hash = crypto_service.hash_user_id(raw_user)
 
-            # Skip if this synthetic user already exists in MapItems_Test
             if app_tables.mapitems_test.get(user=user_hash) is not None:
                 continue
 
@@ -625,7 +759,6 @@ def add_random_non_us_map_item(max_postal_attempts=12):
             )
             app_tables.mapitems_test.add_row(**prepared_row)
 
-            # Sync Map_user_lookup (user hashed via crypto_service policy)
             lookup_prepared = crypto_service.prepare_row_for_save(
                 "map_user_lookup",
                 {
@@ -641,7 +774,6 @@ def add_random_non_us_map_item(max_postal_attempts=12):
             )
             app_tables.map_user_lookup.add_row(**lookup_prepared)
 
-            # Sync summary tables
             for s_tbl, s_query in (
                 (app_tables.map_region_summary, {"region": region}),
                 (app_tables.map_country_summary, {"country_code": cc}),
@@ -711,7 +843,7 @@ def non_us_random_mapitem_cron_task():
 # ==============================================================================
 
 @anvil.server.background_task
-def run_non_us_random_batch_task(count=100, pause_seconds=0.6):
+def run_non_us_random_batch_task(count=100, pause_seconds=2.0):
     """Runs add_random_non_us_map_item() `count` times outside the cron job."""
     target = int(count)
     added_ids = []
